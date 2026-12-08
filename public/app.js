@@ -12,6 +12,7 @@ let selected = new Set();
 let sortMode = 'suit';
 let home = { name: localStorage.getItem('okey_name') || '', mode: 'team', n: 4, target: 3000, code: (new URLSearchParams(location.search).get('r') || '').toUpperCase() };
 let connected = false;
+let drag = null, suppress = false, redrawPending = false; // sürükle-bırak durumu
 let inv = null; // davet edilen oda bilgisi
 let lan = null; // sunucunun yerel ağ adresi
 fetch('/api/info').then((r) => r.json()).then((j) => { lan = j; if (!S) render(); }).catch(() => {});
@@ -76,6 +77,27 @@ setInterval(() => {
 }, 3000);
 const waLink = (link, code) => 'https://wa.me/?text=' + encodeURIComponent(`Okey Buraco oynayalım! Oda kodu: ${code}\n${link}`);
 
+// ------------------------------------------------------------ ikonlar
+const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const IC = {
+  auto: svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>'),
+  left: svg('<path d="M10 6l-6 6 6 6M4 12h11M20 5v14"/>'),
+  right: svg('<path d="M14 6l6 6-6 6M20 12H9M4 5v14"/>'),
+  group: svg('<rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="14" y="5" width="7" height="14" rx="1.5"/>'),
+  gather: svg('<path d="M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3"/>'),
+  spacing: svg('<path d="M4 5v14M20 5v14M8 12h8M10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>'),
+  sort: svg('<path d="M7 5v14M4 16l3 3 3-3M13 7h8M13 12h6M13 17h4"/>'),
+  menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  deck: svg('<rect x="7" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 002 2h9"/>'),
+  take: svg('<path d="M12 4v10M8 10l4 4 4-4M4 17v3h16v-3"/>'),
+  meld: svg('<path d="M12 5v14M5 12h14"/>'),
+  throw: svg('<path d="M12 20V8M8 12l4-4 4 4M5 4h14"/>'),
+};
+const isBot = (name) => String(name).startsWith('🤖');
+const plain = (name) => String(name).replace(/^🤖\s*/, '');
+const sideName = (label) => esc(label.split(' & ').map(plain).join(' & '));
+const avatar = (name) => `<span class="av ${isBot(name) ? 'bot' : ''}">${isBot(name) ? '🤖' : esc(([...plain(name)][0] || '?').toLocaleUpperCase('tr'))}</span>`;
+
 // ------------------------------------------------------------ kart çizimi
 function card(id, cls = '', as = null) {
   const r = rk(id), s = su(id), wild = r === 2 && !/nat/.test(cls);
@@ -101,29 +123,41 @@ let spacing = localStorage.getItem('okey_spacing') || 'normal'; // tight | norma
 function applySpacing() { document.documentElement.dataset.spacing = spacing; }
 applySpacing();
 let zonesRound = -1;
+let freshIds = new Set(); // son çekilen kartlar, elde işaretli görünür
 function syncZones(g) {
   if (zonesRound !== g.round) { zones = { L: [], H: [], R: [] }; brk = new Set(); zonesRound = g.round; }
   const set = new Set(g.hand);
-  for (const k of ['L', 'H', 'R']) zones[k] = zones[k].filter((id) => set.has(id));
-  brk = new Set([...brk].filter((id) => set.has(id)));
+  removeCards(new Set(allOrdered().filter((id) => !set.has(id))));
   const have = new Set([...zones.L, ...zones.H, ...zones.R]);
   const fresh = sortedHand(g.hand.filter((id) => !have.has(id)));
   // el gruplara ayrılmışsa yeni gelen kartlar son perin içine karışmasın
   if (fresh.length && zones.H.some((id) => brk.has(id))) brk.add(fresh[0]);
   zones.H.push(...fresh);
+  if (fresh.length) freshIds = fresh.length === g.hand.length ? new Set() : new Set(fresh);
 }
 function groupsOf(k) {
   const out = [];
   zones[k].forEach((id, i) => { if (!i || brk.has(id)) out.push([]); out[out.length - 1].push(id); });
   return out;
 }
-const sortGroups = (k) => { zones[k] = groupsOf(k).flatMap((gr) => sortedHand(gr)); };
+// Grup işaretlerini (brk) baştan yazar; boşalan gruplar kaybolur
+function setGroups(k, groups) {
+  const gs = groups.filter((gr) => gr.length);
+  gs.forEach((gr, i) => { gr.forEach((id) => brk.delete(id)); if (i) brk.add(gr[0]); });
+  zones[k] = gs.flat();
+}
+// Kartları alanlardan çıkarır; grubun ilk kartı gitse de grup soldakine yapışmaz
+function removeCards(ids) {
+  for (const k of ['L', 'H', 'R']) setGroups(k, groupsOf(k).map((gr) => gr.filter((id) => !ids.has(id))));
+  ids.forEach((id) => brk.delete(id));
+}
+const sortGroups = (k) => setGroups(k, groupsOf(k).map((gr) => sortedHand(gr)));
 const allOrdered = () => [...zones.L, ...zones.H, ...zones.R];
 function zoneHTML(k, g) {
   const name = { L: 'Sol alan', H: 'Elin', R: 'Sağ alan' }[k];
-  const label = { L: '◀ kartları buraya sürükle', H: 'Elin', R: 'kartları buraya sürükle ▶' }[k];
+  const label = { L: 'Sol alana sürükle', H: 'Elin', R: 'Sağ alana sürükle' }[k];
   const head = `<div class="zhead"><span>${name} · <b>${zones[k].length}</b></span><button class="zsort" data-a="zsort" data-z="${k}" title="Bu alanı sırala">⇅</button></div>`;
-  return `<div class="zcol zc${k}">${head}<div class="hand zone z${k} ${zones[k].length ? '' : 'empty'}" data-zone="${k}" data-label="${label}">${groupsOf(k).map((gr) => `<div class="grp">${gr.map((id) => card(id, (selected.has(id) ? 'sel ' : '') + (g.mustUse === id ? 'must' : ''))).join('')}</div>`).join('')}</div></div>`;
+  return `<div class="zcol zc${k}">${head}<div class="hand zone z${k} ${zones[k].length ? '' : 'empty'}" data-zone="${k}" data-label="${label}">${groupsOf(k).map((gr) => `<div class="grp">${gr.map((id) => card(id, (selected.has(id) ? 'sel ' : '') + (g.mustUse === id ? 'must ' : '') + (freshIds.has(id) ? 'fresh' : ''))).join('')}</div>`).join('')}</div></div>`;
 }
 
 // ------------------------------------------------------------ ekranlar
@@ -172,7 +206,7 @@ function renderInvite() {
 function renderHome() {
   if (inv && inv.code === home.code) return renderInvite();
   $root.innerHTML = `<div class="screen"><div class="panel">
-    <h1>🃏 Okey Buraco</h1>
+    <div class="logo"><div class="logocards">${card(0)}${card(25)}${card(1)}</div><h1>Okey Buraco</h1></div>
     <p class="sub">2 deste, tüm 2'ler okey. Arkadaşlarınla ya da botlarla oyna.</p>
     <label>Adın</label><input id="h-name" maxlength="14" placeholder="Takma adın" value="${esc(home.name)}">
     <div class="sect"><h3>🆕 Yeni oyun</h3>
@@ -226,11 +260,10 @@ function seatHTML(g, seat, pos) {
   const turn = g.turn === seat && (g.phase === 'draw' || g.phase === 'act') || (g.phase === 'cut' && g.cutter === seat);
   const rel = (seat - g.me + g.n) % g.n;
   const partner = g.mode === 'team' && rel === 2;
-  const fan = Math.min(g.counts[seat], 8);
-  const pots = g.potTaken[seat] ? '<div class="tag">ölü desteyi aldı</div>' : '';
-  return `<div class="seat s-${pos} ${turn ? 'turn' : ''}"><div class="badge">
-    <div class="nm">${esc(g.names[seat])}</div><div class="ct">${partner ? 'eşin · ' : ''}${g.counts[seat]} kart</div>${pots}
-    <div class="fan">${Array(fan).fill(back()).join('')}</div></div></div>`;
+  const pots = g.potTaken[seat] ? '<span class="tag">ölü ✓</span>' : '';
+  return `<div class="seat s-${pos} ${turn ? 'turn' : ''} ${partner ? 'partner' : ''}"><div class="badge">
+    ${avatar(g.names[seat])}<div class="who"><div class="nm">${esc(plain(g.names[seat]))}</div>
+    <div class="ct"><span class="mini-back"></span>${g.counts[seat]}${partner ? ' · eşin' : ''}${pots}</div></div></div></div>`;
 }
 
 function meldHTML(m, mine, hot) {
@@ -241,6 +274,9 @@ function meldHTML(m, mine, hot) {
 }
 
 function renderGame() {
+  // parmak karttayken (ör. bot oynayınca) ekran yenilenirse sürükleme kopuyor: bırakınca çiz
+  if (drag) { redrawPending = true; return; }
+  redrawPending = false;
   const g = S.game;
   const me = g.me;
   const myTurn = g.turn === me && (g.phase === 'draw' || g.phase === 'act');
@@ -249,64 +285,76 @@ function renderGame() {
   const seatsAt = {};
   for (let r = 1; r < g.n; r++) seatsAt[posMap[r]] = (me + r) % g.n;
 
-  const scoreBar = g.sideLabels.map((l, i) => `<div class="sc ${i === g.mySide ? 'mine' : ''}">${esc(l)} <b>${g.scores[i]}</b></div>`).join('');
+  const scoreBar = g.sideLabels.map((l, i) => `<div class="sc ${i === g.mySide ? 'mine' : ''}" style="--p:${Math.max(0, Math.min(100, (g.scores[i] / g.target) * 100))}%"><span>${sideName(l)}</span><b>${g.scores[i]}</b></div>`).join('');
   const top = g.discard.top;
   const topCard = top[top.length - 1];
   const sides = [g.mySide, ...g.sideLabels.map((_, i) => i).filter((i) => i !== g.mySide)];
   const meldZones = sides.map((sd) => {
     const ms = g.melds.filter((m) => m.side === sd);
     const mine = sd === g.mySide;
-    return `<div class="meldzone"><h4>${mine ? 'Perlerimiz' : esc(g.sideLabels[sd]) + ' — perleri'}</h4>
-      <div class="melds">${ms.map((m) => meldHTML(m, mine, mine && g.phase === 'act' && myTurn)).join('') || '<span style="opacity:.35;font-size:12px">henüz per yok</span>'}</div></div>`;
+    return `<div class="meldzone ${mine ? 'ours' : ''}"><h4>${mine ? 'Perlerimiz' : sideName(g.sideLabels[sd])}</h4>
+      <div class="melds">${ms.map((m) => meldHTML(m, mine, mine && g.phase === 'act' && myTurn)).join('') || '<span class="none">henüz per yok</span>'}</div></div>`;
   }).join('');
 
   syncZones(g);
   let hint = '';
-  if (g.phase === 'draw' && myTurn) hint = 'Sıra sende: desteden çek ya da yerdeki yığını al.';
-  else if (g.phase === 'act' && myTurn) hint = g.mustUse != null ? '❗ Yerden aldığın üst kartı (!) bir perde kullanmalısın.' : g.locked ? '🔒 İlk ölü deste alınana kadar per açılmaz: elini TEK turda bitirmelisin (bitiremezsen açtıkların geri alınır).' : 'Kartları seç → "Per aç" · perine dokunarak ekle · sonra bir kart at. Kartları sürükleyip sol/sağ alana ayırabilirsin.';
+  if (g.phase === 'draw' && myTurn) hint = '<b>Sıra sende.</b> Desteden çek ya da yığını al.';
+  else if (g.phase === 'act' && myTurn) hint = g.mustUse != null ? '❗ Yerden aldığın üst kartı (!) bir perde kullanmalısın.' : g.locked ? '🔒 İlk ölü alınmadı: per açarsan eli bu turda bitirmelisin, yoksa geri alınır.' : '<b>Sıra sende.</b> Per aç ya da pere ekle, sonra bir kart at.';
   else if (g.phase === 'cut') hint = '';
-  else hint = `${esc(g.names[g.turn])} oynuyor…`;
+  else hint = `${esc(plain(g.names[g.turn]))} oynuyor…`;
 
-  const toolsX = document.querySelector('.tools')?.scrollLeft || 0;
+  const keep = ['.meldarea', '.me'].map((q) => [q, document.querySelector(q)?.scrollTop || 0]);
+  const drawing = myTurn && g.phase === 'draw';
+  const acting = myTurn && g.phase === 'act';
+  const tool = (cls, a, icon, text, extra = '', title = text) => `<button class="tool ${cls}" data-a="${a}" ${extra} title="${title}">${IC[icon]}<span>${text}</span></button>`;
+  const act = (a, icon, text, on) => `<button class="act" data-a="${a}" ${on ? '' : 'disabled'}>${IC[icon]}<span>${text}</span></button>`;
+  const lastLog = g.log[g.log.length - 1];
+
   $root.innerHTML = `<div id="game">
-    <div class="topbar"><span>Oda <b>${S.lobby.code}</b></span><span>El ${g.round}</span><span>Hedef ${g.target}</span>${scoreBar}<span class="sp"></span>
-      <button class="btn small ghost" data-a="menu">☰ Menü</button>
-      <span class="ground">Yer kağıdı: ${g.ground != null ? card(g.ground, 'mini') : ''}</span></div>
+    <header class="topbar">
+      <div class="room"><b>${S.lobby.code}</b><span>El ${g.round} · ${g.target}</span></div>
+      <div class="scores">${scoreBar}</div>
+      <button class="iconbtn" data-a="menu" aria-label="Menü">${IC.menu}</button>
+    </header>
     <div class="board">
       ${seatsAt.top != null ? seatHTML(g, seatsAt.top, 'top') : '<div class="s-top"></div>'}
       ${seatsAt.left != null ? seatHTML(g, seatsAt.left, 'left') : '<div class="s-left"></div>'}
       <div class="center">
         <div class="piles">
-          <div class="pile click ${myTurn && g.phase === 'draw' ? 'glow' : ''}" data-a="draw"><div class="stack">${g.stock ? back() : '<div class="card" style="opacity:.2"></div>'}</div><div class="lbl">Deste (${g.stock})</div></div>
-          <div class="pile click ${myTurn && g.phase === 'draw' ? 'glow' : ''}" data-a="take"><div class="stack disc">${top.length ? top.map((id) => card(id)).join('') : '<div class="card" style="opacity:.2"></div>'}</div><div class="lbl">Yer (${g.discard.count})</div></div>
-          ${g.ground != null ? `<div class="pile"><div class="stack">${card(g.ground)}</div><div class="lbl">Yer kağıdı ${SY[g.groundSuit]}</div></div>` : ''}
-          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null ? 'gone' : ''}">${p.owner != null ? esc(g.names[p.owner]) + ' aldı' : 'Ölü ' + (i + 1) + '<br>11 kart'}</div>`).join('')}</div><div class="lbl">Ölü desteler</div></div>
+          <div class="pile click deck ${drawing ? 'glow' : ''}" data-a="draw"><div class="stack">${g.stock ? back() : '<div class="card slot"></div>'}<span class="count">${g.stock}</span></div><div class="lbl">Deste</div></div>
+          <div class="pile click ${drawing ? 'glow' : ''}" data-a="take"><div class="stack disc">${top.length ? top.map((id) => card(id)).join('') : '<div class="card slot"></div>'}</div><div class="lbl">Yer · ${g.discard.count}</div></div>
+          ${g.ground != null ? `<div class="pile ground"><div class="stack">${card(g.ground)}</div><div class="lbl">Yer kağıdı ${SY[g.groundSuit]}</div></div>` : ''}
+          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null ? 'gone' : ''}">${p.owner != null ? esc(plain(g.names[p.owner])) : 'Ölü ' + (i + 1)}</div>`).join('')}</div><div class="lbl">11'er kart</div></div>
         </div>
+        <div class="log">${lastLog ? `<div>${esc(lastLog.msg)}</div>` : ''}</div>
         <div class="meldarea ${g.melds.length > 12 ? 'dense' : ''}">${meldZones}</div>
       </div>
       ${seatsAt.right != null ? seatHTML(g, seatsAt.right, 'right') : '<div class="s-right"></div>'}
     </div>
-    <div class="log">${g.log.slice(-3).map((l) => `<div>${esc(l.msg)}</div>`).join('')}</div>
     <div class="me ${myTurn ? 'turn' : ''} ${g.hand.length > 18 ? 'many' : ''}">
-      <div class="info"><b>${esc(g.names[me])}</b><span class="grow help" style="margin:0;opacity:.85">${hint}</span>
-        <div class="tools"><button class="btn small" data-a="auto" title="Perleri bulup eli otomatik dizer">✨ Otomatik diz</button>
-        <button class="btn small ghost" data-a="toZone" data-z="L" title="Seçili kartları sol alana ayır">◀ Sola ayır</button>
-        <button class="btn small ghost" data-a="toZone" data-z="R" title="Seçili kartları sağ alana ayır">Sağa ayır ▶</button>
-        <button class="btn small ghost" data-a="group" title="Seçili kartları ayrı per olarak yan yana ayır / birleştir">▮▮ Per ayır</button>
-        <button class="btn small ghost" data-a="gather">Topla</button>
-        <button class="btn small ghost" data-a="spacing" title="Kartlar arası boşluk">↔ ${{ tight: 'Sıkı', normal: 'Normal', wide: 'Geniş' }[spacing]}</button>
-        <button class="btn small ghost" data-a="sort">Sırala: ${sortMode === 'suit' ? 'takıma göre' : 'sayıya göre'}</button></div></div>
+      <div class="info">
+        <div class="status">${avatar(g.names[me])}<span class="hint">${hint}</span></div>
+        <div class="tools">
+          ${tool('auto', 'auto', 'auto', 'Diz', '', 'Perleri bulup eli otomatik dizer')}
+          ${tool('', 'toZone', 'left', 'Sola', 'data-z="L"', 'Seçili kartları sol alana ayır')}
+          ${tool('', 'toZone', 'right', 'Sağa', 'data-z="R"', 'Seçili kartları sağ alana ayır')}
+          ${tool('', 'group', 'group', 'Per ayır', '', 'Seçili kartları ayrı per yap / birleştir')}
+          ${tool('', 'gather', 'gather', 'Topla')}
+          ${tool('', 'spacing', 'spacing', { tight: 'Sıkı', normal: 'Normal', wide: 'Geniş' }[spacing], '', 'Kartlar arası boşluk')}
+          ${tool('', 'sort', 'sort', sortMode === 'suit' ? 'Takım' : 'Sayı', '', 'Sırala')}
+        </div>
+      </div>
       <div class="zones">${zoneHTML('L', g)}${zoneHTML('H', g)}${zoneHTML('R', g)}</div>
       <div class="actions">
-        <button class="btn" data-a="draw" ${myTurn && g.phase === 'draw' ? '' : 'disabled'}>Desteden çek</button>
-        <button class="btn" data-a="take" ${myTurn && g.phase === 'draw' && g.discard.count ? '' : 'disabled'}>Yığını al</button>
-        <button class="btn" data-a="meld" ${myTurn && g.phase === 'act' && selected.size >= 3 ? '' : 'disabled'}>Per aç (${selected.size})</button>
-        <button class="btn" data-a="discard" ${myTurn && g.phase === 'act' && selected.size === 1 ? '' : 'disabled'}>At</button>
+        ${act('draw', 'deck', 'Desteden çek', drawing)}
+        ${act('take', 'take', 'Yığını al', drawing && g.discard.count)}
+        ${act('meld', 'meld', `Per aç${selected.size ? ' (' + selected.size + ')' : ''}`, acting && selected.size >= 3)}
+        ${act('discard', 'throw', 'At', acting && selected.size === 1)}
       </div>
     </div>
     ${overlay(g)}
   </div>`;
-  document.querySelector('.tools').scrollLeft = toolsX;
+  for (const [q, y] of keep) document.querySelector(q).scrollTop = y;
   showReveal(g);
 }
 
@@ -341,7 +389,7 @@ function overlay(g) {
   if (g.phase === 'roundEnd' || g.phase === 'over') {
     const R = g.result;
     const cell = (v, neg) => `<td class="${v ? (neg ? 'neg' : 'pos') : ''}">${v ? (neg ? '−' : '+') + v : '0'}</td>`;
-    const rows = R.sides.map((s, i) => `<tr><td>${esc(g.sideLabels[i])}</td>${cell(s.table)}${cell(s.bonus)}${cell(s.out)}${cell(s.hand, 1)}${cell(s.pot, 1)}<td><b>${s.total >= 0 ? '+' : ''}${s.total}</b></td><td><b>${R.scores[i]}</b></td></tr>`).join('');
+    const rows = R.sides.map((s, i) => `<tr><td>${sideName(g.sideLabels[i])}</td>${cell(s.table)}${cell(s.bonus)}${cell(s.out)}${cell(s.hand, 1)}${cell(s.pot, 1)}<td><b>${s.total >= 0 ? '+' : ''}${s.total}</b></td><td><b>${R.scores[i]}</b></td></tr>`).join('');
     const title = g.phase === 'over' ? `🏆 Oyun bitti — ${esc(g.sideLabels[g.winner])} kazandı!` : (R.reason === 'out' ? `${esc(g.names[R.outSeat])} eli bitirdi` : 'Deste bitti');
     const host = S.lobby.host;
     return `<div class="overlay"><div class="panel"><h1 style="font-size:22px">${title}</h1>
@@ -415,10 +463,8 @@ document.addEventListener('click', (e) => {
     case 'toZone': {
       if (!selected.size) return toast('Önce ayırmak istediğin kartları seç.');
       const ids = allOrdered().filter((id) => selected.has(id));
-      for (const k of ['L', 'H', 'R']) zones[k] = zones[k].filter((id) => !ids.includes(id));
-      if (zones[el.dataset.z].length) brk.add(ids[0]);
-      for (const id of ids.slice(1)) brk.delete(id);
-      zones[el.dataset.z].push(...ids);
+      removeCards(new Set(ids));
+      setGroups(el.dataset.z, [...groupsOf(el.dataset.z), ids]);
       selected.clear();
       return renderGame();
     }
@@ -458,7 +504,7 @@ document.addEventListener('click', (e) => {
     case 'next': return send({ t: 'next' });
     case 'lobby': return send({ t: 'lobby' });
     case 'meld': { const ids = [...selected]; selected.clear(); return send({ t: 'meld', ids }); }
-    case 'discard': { const id = [...selected][0]; selected.clear(); return send({ t: 'discard', id }); }
+    case 'discard': { const id = [...selected][0]; selected.clear(); freshIds.clear(); return send({ t: 'discard', id }); }
     case 'extend':
       if (!selected.size) return toast('Önce eklemek istediğin kartları seç.');
       { const ids = [...selected]; selected.clear(); return send({ t: 'meld', ids, meldId: +el.dataset.meld }); }
@@ -489,12 +535,12 @@ function openMenu() {
 }
 
 // ------------------------------------------------------------ sürükle-bırak
-let drag = null, suppress = false;
+// drag, suppress ve redrawPending dosyanın başında tanımlı
 const myTurnAct = () => S && S.game && S.game.turn === S.game.me && S.game.phase === 'act';
 
 document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.hand .card');
-  if (!el || (e.button && e.button > 0)) return;
+  if (!el || (e.button && e.button > 0) || !e.isPrimary) return;
   drag = { id: +el.dataset.id, x: e.clientX, y: e.clientY, active: false, ghost: null, ids: [] };
 });
 document.addEventListener('pointermove', (e) => {
@@ -522,53 +568,70 @@ function dropTarget(e) {
   if (meld && myTurnAct()) return { kind: 'meld', el: meld, meldId: +meld.dataset.meld };
   const pile = el.closest('.pile[data-a="take"]');
   if (pile && myTurnAct() && drag.ids.length === 1) return { kind: 'discard', el: pile };
-  const zoneEl = el.closest('.zone') || (el.closest('.me') ? document.querySelector('.zone.zH') : null);
-  if (zoneEl) {
-    const cards = [...zoneEl.querySelectorAll('.card:not(.dragging)')];
-    let before = null;
-    for (let i = 0; i < cards.length; i++) {
-      const r = cards[i].getBoundingClientRect();
-      const vis = i + 1 < cards.length ? cards[i + 1].getBoundingClientRect().left - r.left : r.width;
-      if (e.clientX < r.left + Math.max(8, vis) / 2) { before = cards[i]; break; }
-    }
-    return { kind: 'hand', zone: zoneEl.dataset.zone, before: before ? +before.dataset.id : null, el: before || zoneEl };
-  }
+  const zoneEl = el.closest('.zcol')?.querySelector('.zone') || (el.closest('.me') ? document.querySelector('.zone.zH') : null);
+  if (zoneEl) return handTarget(zoneEl, e.clientX, e.clientY);
   return null;
 }
+// En yakın kartı satır satır bulur. Karta yakın bırakılırsa o gruba girer, boşluğa bırakılırsa ayrı grup olur.
+function handTarget(zoneEl, x, y) {
+  let best = null;
+  for (const grp of zoneEl.querySelectorAll('.grp')) {
+    const cards = [...grp.children].filter((c) => !drag.ids.includes(+c.dataset.id));
+    const rects = cards.map((c) => c.getBoundingClientRect());
+    cards.forEach((c, i) => {
+      const r = rects[i], next = rects[i + 1];
+      const right = next && Math.abs(next.top - r.top) < r.height / 2 ? next.left : r.right; // kartın görünen kısmı
+      const dx = Math.max(r.left - x, 0, x - right);
+      const dy = Math.max(r.top - y, 0, y - r.bottom);
+      const dist = dx + dy * 4; // önce aynı satır
+      if (!best || dist < best.dist) best = { dist, dx, dy, w: r.width, el: c, next: cards[i + 1], after: x > (r.left + right) / 2 };
+    });
+  }
+  const zone = zoneEl.dataset.zone;
+  if (!best) return { kind: 'hand', zone, anchor: null, el: zoneEl };
+  const alone = best.dx > best.w * 0.6 || best.dy > 16;
+  return { kind: 'hand', zone, anchor: +best.el.dataset.id, after: best.after, alone, el: best.el, next: best.next };
+}
+function placeCards(ids, t) {
+  removeCards(new Set(ids));
+  const gs = groupsOf(t.zone);
+  const gi = gs.findIndex((gr) => gr.includes(t.anchor));
+  if (gi < 0) gs.push(ids.slice());
+  else if (t.alone) gs.splice(gi + (t.after ? 1 : 0), 0, ids.slice());
+  else gs[gi].splice(gs[gi].indexOf(t.anchor) + (t.after ? 1 : 0), 0, ...ids);
+  setGroups(t.zone, gs);
+}
 function markDrop(e) {
-  document.querySelectorAll('.drop-before,.drop-end,.drop-hot').forEach((x) => x.classList.remove('drop-before', 'drop-end', 'drop-hot'));
+  const marks = ['drop-before', 'drop-after', 'drop-end', 'drop-hot'];
+  document.querySelectorAll(marks.map((c) => '.' + c).join()).forEach((x) => x.classList.remove(...marks));
   const t = dropTarget(e);
   if (!t || !t.el) return;
-  if (t.kind === 'hand') t.el.classList.add(t.before == null ? 'drop-end' : 'drop-before');
-  else t.el.classList.add('drop-hot');
+  if (t.kind !== 'hand') return t.el.classList.add('drop-hot');
+  if (t.anchor == null || t.alone) return t.el.closest('.zone').classList.add('drop-end');
+  if (!t.after) t.el.classList.add('drop-before');
+  else if (t.next) t.next.classList.add('drop-before');
+  else t.el.classList.add('drop-after');
 }
 function endDrag(e, drop) {
   if (!drag) return;
   const d = drag;
   drag = null;
-  if (!d.active) return;
+  if (!d.active) {
+    // dokunma (click) işlendikten sonra bekleyen çizimi yap
+    if (redrawPending) setTimeout(() => redrawPending && S?.game && renderGame(), 0);
+    return;
+  }
   suppress = true;
   setTimeout(() => (suppress = false), 60);
   d.ghost.remove();
-  document.querySelectorAll('.drop-before,.drop-end,.drop-hot,.dragging').forEach((x) => x.classList.remove('drop-before', 'drop-end', 'drop-hot', 'dragging'));
+  document.querySelectorAll('.drop-before,.drop-after,.drop-end,.drop-hot,.dragging').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-end', 'drop-hot', 'dragging'));
   if (!drop) return renderGame();
   drag = d; // dropTarget d.ids'e bakıyor
   const t = dropTarget(e);
   drag = null;
   if (!t) return renderGame();
   if (t.kind === 'hand') {
-    for (const k of ['L', 'H', 'R']) zones[k] = zones[k].filter((id) => !d.ids.includes(id));
-    const z = zones[t.zone];
-    for (const id of d.ids) brk.delete(id);
-    const at = t.before == null ? z.length : z.indexOf(t.before);
-    // grubun ortasına bırakılırsa o gruba katılır; uca/grup başına bırakılırsa yeni per olur
-    const mid = t.before != null && at > 0 && !brk.has(t.before);
-    z.splice(at, 0, ...d.ids);
-    if (!mid && t.zone !== 'H') {
-      if (at > 0) brk.add(d.ids[0]);
-      const nx = z[at + d.ids.length];
-      if (nx != null) brk.add(nx);
-    }
+    placeCards(d.ids, t);
     return renderGame();
   }
   selected.clear();
