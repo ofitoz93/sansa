@@ -1,0 +1,556 @@
+'use strict';
+// Okey'li Buraco benzeri kart oyunu — oyun motoru (sunucu tarafı, tek doğru kaynak).
+// Kart kimliği: id = deste*52 + takım*13 + (sayı-1); 0..103. Sayı 1=A, 11=J, 12=Q, 13=K.
+// Tüm 2'ler OKEY (joker yerine geçer).
+
+const rank = (id) => (id % 13) + 1;
+const suit = (id) => Math.floor(id / 13) % 4; // 0♠ 1♥ 2♦ 3♣
+const isWild = (id) => rank(id) === 2;
+const pts = (id) => {
+  const r = rank(id);
+  if (r === 2) return 20;
+  if (r === 1) return 15;
+  if (r >= 8) return 10;
+  return 5;
+};
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+const newDeck = () => shuffle(Array.from({ length: 104 }, (_, i) => i));
+
+// ---------------------------------------------------------------- per doğrulama
+// ids: kartlar. Geçerliyse {type:'set'|'run', rank, suit, cards:[{id,as,nat?}], wilds}, değilse null.
+// Kurallar: en az 3 kart, en az 2 gerçek kart, bir perde en çok 1 OKEY (joker olarak kullanılan 2).
+// İstisna: 2, kendi yerinde (aynı takımın koşusunda 2'nin olması gereken yerde) DOĞAL kart sayılır;
+// bu durumda perde ayrıca bir okey daha girebilir. Doğal 2 okey sayılmaz (7'li perde "düz" kalır).
+function solveRun(nat, wild) {
+  if (wild.length > 1 || nat.length < 2) return null;
+  const s0 = suit(nat[0]);
+  if (!nat.every((i) => suit(i) === s0)) return null;
+  for (const high of [false, true]) {
+    const items = nat.map((id) => ({ id, p: rank(id) === 1 && high ? 14 : rank(id) }));
+    if (high && !items.some((x) => x.p === 14)) continue;
+    items.sort((a, b) => a.p - b.p);
+    let dup = false;
+    for (let i = 1; i < items.length; i++) if (items[i].p === items[i - 1].p) dup = true;
+    if (dup) continue;
+    const min = items[0].p;
+    const max = items[items.length - 1].p;
+    const gaps = max - min + 1 - items.length;
+    const cards = items.map((x) => (rank(x.id) === 2 ? { id: x.id, as: 2, nat: true } : { id: x.id, as: x.p }));
+    const mk = () => ({ type: 'run', rank: null, suit: s0, cards, wilds: wild.length });
+    if (wild.length === 0) {
+      if (gaps === 0) return mk();
+      continue;
+    }
+    if (gaps === 0) {
+      if (max < 14) cards.push({ id: wild[0], as: max + 1 });
+      else if (min > 1) cards.unshift({ id: wild[0], as: min - 1 });
+      else continue;
+      return mk();
+    }
+    if (gaps === 1) {
+      // okey, eksik olan kartın tam yerine oturur (örn. A K Q [okey] 10 → okey = Bacak)
+      const at = cards.findIndex((c, i) => i > 0 && c.as - cards[i - 1].as === 2);
+      cards.splice(at, 0, { id: wild[0], as: cards[at - 1].as + 1 });
+      return mk();
+    }
+  }
+  return null;
+}
+
+function analyze(ids) {
+  if (ids.length < 3) return null;
+  const twos = ids.filter(isWild);
+  const non2 = ids.filter((i) => !isWild(i));
+
+  // 2'lerden oluşan per (hepsi doğal 2)
+  if (!non2.length) {
+    return twos.length >= 3 ? { type: 'set', rank: 2, suit: null, cards: twos.map((id) => ({ id, as: 2, nat: true })), wilds: 0 } : null;
+  }
+
+  // 1) Bir 2 kendi yerinde doğal kart olarak (aynı takım koşusu); kalan en çok 1 tanesi okey
+  if (twos.length) {
+    const s0 = suit(non2[0]);
+    const t = non2.every((i) => suit(i) === s0) ? twos.find((i) => suit(i) === s0) : undefined;
+    if (t !== undefined) {
+      const r = solveRun(non2.concat(t), twos.filter((i) => i !== t));
+      if (r) return r;
+    }
+  }
+
+  // 2) Tüm 2'ler okey
+  if (twos.length > 1 || non2.length < 2) return null;
+  const r0 = rank(non2[0]);
+  if (non2.every((i) => rank(i) === r0)) {
+    const cards = non2.map((id) => ({ id, as: r0 })).concat(twos.map((id) => ({ id, as: r0 })));
+    return { type: 'set', rank: r0, suit: null, cards, wilds: twos.length };
+  }
+  return solveRun(non2, twos);
+}
+
+// 7+ kartlık per = "7'li per". yerSuit: yer kağıdının takımı.
+// Düz (okeysiz) 7'li: yer takımı 400, diğer takım 200, aynı sayı peri (erkek peri) 200.
+// Okeyli ise yarısı.
+function canastaBonus(m, groundSuit) {
+  if (m.cards.length < 7) return 0;
+  const clean = m.wilds === 0;
+  if (m.type === 'run' && m.suit === groundSuit) return clean ? 400 : 200;
+  return clean ? 200 : 100;
+}
+const meldPoints = (m) => m.cards.reduce((s, c) => s + pts(c.id), 0);
+
+// ---------------------------------------------------------------- oyun
+class Game {
+  constructor({ mode = 'team', n = 4, target = 3000, needCanasta = true, strictPile = false } = {}) {
+    this.strictPile = strictPile; // true: yığını almak için üst kartı hemen bir perde kullanabilmek şart
+    this.mode = mode;
+    this.n = mode === 'team' ? 4 : Math.max(2, Math.min(4, n));
+    this.target = target;
+    this.needCanasta = needCanasta;
+    this.sides = mode === 'team' ? 2 : this.n;
+    this.scores = Array(this.sides).fill(0);
+    this.round = 0;
+    this.log = [];
+    this.logSeq = 0;
+    this.names = Array.from({ length: this.n }, (_, i) => 'Oyuncu ' + (i + 1));
+    this.phase = 'idle';
+    this.result = null;
+    this.winner = null;
+  }
+
+  sideOf(seat) { return this.mode === 'team' ? seat % 2 : seat; }
+  say(msg) {
+    this.log.push({ n: ++this.logSeq, msg });
+    if (this.log.length > 40) this.log.shift();
+  }
+  err(msg) { return { ok: false, err: msg }; }
+
+  startRound() {
+    this.round++;
+    this.cutter = (this.round - 1) % this.n;
+    this.deck = newDeck();
+    this.hands = Array.from({ length: this.n }, () => []);
+    this.melds = [];
+    this.meldSeq = 0;
+    this.discardPile = [];
+    this.stock = [];
+    this.pots = [];
+    this.potOwner = [null, null];
+    this.potUsed = 0;
+    this.potTaken = Array(this.n).fill(false);
+    this.mustUse = null;
+    this.ground = null;
+    this.groundSuit = null;
+    this.cutInfo = null;
+    this.result = null;
+    this.phase = 'cut';
+    this.say(`${this.round}. el — ${this.names[this.cutter]} desteyi kesecek.`);
+  }
+
+  cut(seat, frac) {
+    if (this.phase !== 'cut' || seat !== this.cutter) return this.err('Şu an kesme sırası sende değil.');
+    const d = this.deck;
+    const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : Math.random()));
+    const pos = 6 + Math.floor(f * (d.length - 14));
+    const taken = [];
+    while (isWild(d[pos])) taken.push(d.splice(pos, 1)[0]); // kesilen yerde okey çıkarsa kesen alır
+    this.ground = d.splice(pos, 1)[0]; // yer kağıdı
+    this.groundSuit = suit(this.ground);
+    this.cutInfo = { seat, taken, ground: this.ground };
+    this.hands[seat] = taken.slice();
+    for (let s = 0; s < this.n; s++) while (this.hands[s].length < 11) this.hands[s].push(d.pop());
+    this.pots = [d.splice(0, 11), d.splice(0, 11)];
+    this.stock = d;
+    let c;
+    for (;;) {
+      c = this.stock.pop();
+      if (!isWild(c)) break;
+      this.stock.unshift(c);
+    }
+    this.discardPile = [c];
+    this.turn = (this.cutter + 1) % this.n;
+    this.phase = 'draw';
+    const SY = ['♠', '♥', '♦', '♣'];
+    this.say(
+      taken.length
+        ? `${this.names[seat]} kesti: ${taken.length} okey çıktı, aldı! Yer kağıdı ${SY[this.groundSuit]}.`
+        : `${this.names[seat]} kesti. Yer kağıdı ${SY[this.groundSuit]}.`
+    );
+    return { ok: true };
+  }
+
+  // -- yardımcılar
+  canTakePot() { return this.potUsed < this.pots.length; } // aynı oyuncu iki ölü desteyi de alabilir
+  sideHasCanasta(side, extraLen = 0) {
+    return extraLen >= 7 || this.melds.some((m) => m.side === side && m.cards.length >= 7);
+  }
+  takePot(seat) {
+    this.hands[seat] = this.pots[this.potUsed];
+    this.pots[this.potUsed] = [];
+    this.potOwner[this.potUsed] = seat;
+    this.potUsed++;
+    this.potTaken[seat] = true;
+    this.say(`${this.names[seat]} ${this.potUsed}. ölü desteyi aldı!`);
+  }
+  // kartı kullanma seçeneği: mevcut perlere ekleme ya da elden 2 kartla yeni per
+  useOptions(card, hand, side, seat) {
+    for (const m of this.melds) {
+      if (m.side !== side) continue;
+      const a = analyze(m.cards.map((c) => c.id).concat(card));
+      if (a && a.type === m.type && a.rank === m.rank && a.suit === m.suit && this.remainingOk(seat, hand.length - 1, a.cards.length))
+        return { t: 'meld', ids: [card], meldId: m.id };
+    }
+    const rest = hand.filter((x) => x !== card);
+    for (let i = 0; i < rest.length; i++)
+      for (let j = i + 1; j < rest.length; j++)
+        if (analyze([card, rest[i], rest[j]]) && this.remainingOk(seat, hand.length - 3, 3))
+          return { t: 'meld', ids: [card, rest[i], rest[j]] };
+    return null;
+  }
+  // Hamleden sonra elde 'remaining' kart kalırsa oyun kilitlenmez mi? (0-1 kart: ölü deste ya da 7'li per şart)
+  remainingOk(seat, remaining, newMeldLen = 0) {
+    if (remaining >= 2) return true;
+    return this.canTakePot(seat) || !this.needCanasta || this.sideHasCanasta(this.sideOf(seat), newMeldLen);
+  }
+
+  // -- hamleler
+  draw(seat) {
+    if (this.phase !== 'draw' || this.turn !== seat) return this.err('Sıra sende değil.');
+    if (!this.stock.length) return this.err('Deste bitti.');
+    this.hands[seat].push(this.stock.pop());
+    this.noDraw = 0;
+    this.phase = 'act';
+    this.mustUse = null;
+    this.snapshot(seat);
+    return { ok: true };
+  }
+
+  takePile(seat) {
+    if (this.phase !== 'draw' || this.turn !== seat) return this.err('Sıra sende değil.');
+    const top = this.discardPile[this.discardPile.length - 1];
+    if (top === undefined) return this.err('Yerde kart yok.');
+    if (this.strictPile) {
+      if (isWild(top)) return this.err('Üstte okey varsa yığın alınamaz.');
+      if (!this.useOptions(top, this.hands[seat].concat(this.discardPile), this.sideOf(seat), seat))
+        return this.err('Üstteki kartı hemen bir perde kullanamıyorsun.');
+    }
+    const free = this.potUsed === 0 || !this.strictPile; // ilk ölü alınmadan per açılamaz: kullanma zorunluluğu yok
+    const n = this.discardPile.length;
+    this.hands[seat].push(...this.discardPile);
+    this.discardPile = [];
+    this.noDraw = (this.noDraw || 0) + 1;
+    this.mustUse = free ? null : top;
+    this.phase = 'act';
+    this.snapshot(seat);
+    this.say(`${this.names[seat]} yerden ${n} kart aldı.`);
+    return { ok: true };
+  }
+
+  // İlk ölü deste alınana kadar açılan perler geçicidir: el tamamen bitmezse geri alınır.
+  snapshot(seat) { this.snap = this.potUsed === 0 ? this.hands[seat].slice() : null; }
+  rollback(seat) {
+    if (this.potUsed !== 0 || !this.snap || !this.melds.length) return false;
+    this.hands[seat] = this.snap.slice();
+    this.melds = [];
+    this.meldSeq = 0;
+    this.say(`${this.names[seat]} elini bitiremedi, açtığı perler geri alındı.`);
+    return true;
+  }
+
+  // yeni per (meldId yok) ya da mevcut pere ekleme (meldId var)
+  meld(seat, ids, meldId) {
+    if (this.phase !== 'act' || this.turn !== seat) return this.err('Önce kart çekmelisin.');
+    const hand = this.hands[seat];
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || !ids.every((i) => hand.includes(i)))
+      return this.err('Geçersiz kart seçimi.');
+    const side = this.sideOf(seat);
+    let target = null;
+    let base = [];
+    if (meldId != null) {
+      target = this.melds.find((m) => m.id === meldId && m.side === side);
+      if (!target) return this.err('O pere ekleyemezsin.');
+      base = target.cards.map((c) => c.id);
+    } else if (ids.length < 3) return this.err('Per en az 3 kart olmalı.');
+    const a = analyze(base.concat(ids));
+    if (!a || (target && (a.type !== target.type || a.rank !== target.rank || a.suit !== target.suit)))
+      return this.err('Bu kartlar geçerli bir per oluşturmuyor.');
+    const remaining = hand.length - ids.length;
+    if (!this.remainingOk(seat, remaining, a.cards.length))
+      return this.err("Elinde en az 2 kart kalmalı — bitirmek için önce 7'li per açmalısın.");
+
+    this.hands[seat] = hand.filter((i) => !ids.includes(i));
+    if (target) {
+      target.cards = a.cards;
+      target.wilds = a.wilds;
+    } else {
+      this.melds.push({ id: ++this.meldSeq, side, owner: seat, type: a.type, rank: a.rank, suit: a.suit, cards: a.cards, wilds: a.wilds });
+    }
+    if (this.mustUse != null && ids.includes(this.mustUse)) this.mustUse = null;
+    const m = target || this.melds[this.melds.length - 1];
+    if (m.cards.length === 7 && (!target || target.cards.length - ids.length < 7))
+      this.say(`${this.names[seat]} 7'li per yaptı! (+${canastaBonus(m, this.groundSuit)})`);
+    if (remaining === 0) {
+      if (this.canTakePot(seat)) this.takePot(seat);
+      else this.endRound('out', seat);
+    }
+    return { ok: true };
+  }
+
+  discard(seat, id) {
+    if (this.phase !== 'act' || this.turn !== seat) return this.err('Önce kart çekmelisin.');
+    const hand = this.hands[seat];
+    if (!hand.includes(id)) return this.err('Bu kart elinde yok.');
+    if (this.mustUse != null && hand.includes(this.mustUse))
+      return this.err('Yerden aldığın üstteki kartı bir perde kullanmalısın.');
+    if (hand.length > 1) this.rollback(seat);
+    const side = this.sideOf(seat);
+    if (this.hands[seat].length === 1 && !this.canTakePot(seat) && this.needCanasta && !this.sideHasCanasta(side))
+      return this.err("Bitirmek için önce en az bir 7'li per açmalısın.");
+    this.hands[seat] = this.hands[seat].filter((i) => i !== id);
+    this.discardPile.push(id);
+    if (this.hands[seat].length === 0) {
+      if (this.canTakePot(seat)) this.takePot(seat);
+      else {
+        this.endRound('out', seat);
+        return { ok: true };
+      }
+    }
+    this.mustUse = null;
+    this.turn = (this.turn + 1) % this.n;
+    this.phase = 'draw';
+    if (!this.stock.length || this.noDraw >= 3 * this.n) this.endRound('stock', null);
+    return { ok: true };
+  }
+
+  endRound(reason, outSeat) {
+    const sides = Array.from({ length: this.sides }, () => ({ table: 0, bonus: 0, out: 0, hand: 0, pot: 0, total: 0 }));
+    for (const m of this.melds) {
+      sides[m.side].table += meldPoints(m);
+      sides[m.side].bonus += canastaBonus(m, this.groundSuit);
+    }
+    if (outSeat != null) sides[this.sideOf(outSeat)].out = 100;
+    // Eli bitiren takım eldeki kartları düşmez (eşinin elinde kalanlar dahil); yalnızca kaybeden takım(lar) düşer.
+    // Deste bitip kimse bitirmediyse herkes düşer.
+    const winSide = outSeat != null ? this.sideOf(outSeat) : -1;
+    for (let s = 0; s < this.n; s++) if (this.sideOf(s) !== winSide) sides[this.sideOf(s)].hand += this.hands[s].reduce((x, id) => x + pts(id), 0);
+    for (let sd = 0; sd < this.sides; sd++) {
+      const has = Array.from({ length: this.n }, (_, s) => s).some((s) => this.sideOf(s) === sd && this.potTaken[s]);
+      if (!has) sides[sd].pot = 100;
+    }
+    sides.forEach((r, i) => {
+      r.total = r.table + r.bonus + r.out - r.hand - r.pot;
+      this.scores[i] += r.total;
+    });
+    this.phase = 'roundEnd';
+    this.result = { reason, outSeat, sides, scores: this.scores.slice() };
+    this.say(reason === 'out' ? `${this.names[outSeat]} eli bitirdi!` : 'Deste bitti, el sona erdi.');
+    const sorted = this.scores.map((s, i) => [s, i]).sort((a, b) => b[0] - a[0]);
+    if (sorted[0][0] >= this.target && sorted[0][0] > sorted[1][0]) {
+      this.phase = 'over';
+      this.winner = sorted[0][1];
+    }
+  }
+
+  nextRound() {
+    if (this.phase !== 'roundEnd') return this.err('El henüz bitmedi.');
+    this.startRound();
+    return { ok: true };
+  }
+
+  sideLabel(side) {
+    const seats = Array.from({ length: this.n }, (_, s) => s).filter((s) => this.sideOf(s) === side);
+    return seats.map((s) => this.names[s]).join(' & ');
+  }
+
+  // -- oyuncuya özel görünüm (başkalarının eli gizli)
+  view(seat) {
+    return {
+      mode: this.mode, n: this.n, target: this.target, round: this.round, phase: this.phase,
+      turn: this.turn, cutter: this.cutter, scores: this.scores, names: this.names,
+      sideLabels: Array.from({ length: this.sides }, (_, i) => this.sideLabel(i)),
+      me: seat, mySide: this.sideOf(seat),
+      hand: this.hands[seat] || [], counts: this.hands.map((h) => h.length),
+      melds: this.melds.map((m) => ({
+        id: m.id, side: m.side, type: m.type, suit: m.suit, rank: m.rank, cards: m.cards, wilds: m.wilds,
+        bonus: canastaBonus(m, this.groundSuit), points: meldPoints(m),
+      })),
+      discard: { count: this.discardPile.length, top: this.discardPile.slice(-4) },
+      stock: this.stock.length,
+      pots: [0, 1].map((i) => ({ owner: this.potOwner[i], size: this.potOwner[i] == null ? 11 : 0 })),
+      potTaken: this.potTaken,
+      ground: this.ground, groundSuit: this.groundSuit,
+      cutInfo: this.cutInfo || null,
+      mustUse: seat === this.turn ? this.mustUse : null,
+      locked: this.potUsed === 0, // ilk ölü alınmadı: per ancak eli bitirerek açılır
+      result: this.result, winner: this.winner,
+      log: this.log.slice(-6),
+    };
+  }
+}
+
+// ---------------------------------------------------------------- bot
+function findNewMeld(hand, minKeep) {
+  const nat = hand.filter((id) => !isWild(id));
+  const wilds = hand.filter(isWild);
+  const cands = [];
+  const byRank = {};
+  for (const id of nat) (byRank[rank(id)] || (byRank[rank(id)] = [])).push(id);
+  for (const r in byRank) {
+    const g = byRank[r];
+    if (g.length >= 3) cands.push({ ids: g.slice(), score: g.length });
+    else if (g.length === 2 && wilds.length) cands.push({ ids: [...g, wilds[0]], score: 0.5 });
+  }
+  for (let s = 0; s < 4; s++)
+    for (const high of [false, true]) {
+      const present = Array(16).fill(null);
+      for (const id of nat) {
+        if (suit(id) !== s) continue;
+        const p = rank(id) === 1 && high ? 14 : rank(id);
+        if (!present[p]) present[p] = id;
+      }
+      for (let p0 = 1; p0 <= 14; p0++) {
+        if (!present[p0]) continue;
+        const list = [];
+        let used = false;
+        let p = p0;
+        while (p <= 14) {
+          if (present[p]) list.push(present[p]);
+          else if (!used && wilds.length && p + 1 <= 14 && present[p + 1]) { list.push(wilds[0]); used = true; }
+          else break;
+          p++;
+        }
+        if (list.length === 2 && !used && wilds.length) { list.push(wilds[0]); used = true; }
+        if (list.length >= 3) cands.push({ ids: list, score: list.length - (used ? 2.5 : 0) });
+      }
+    }
+  cands.sort((a, b) => b.score - a.score);
+  for (const c of cands) {
+    let ids = c.ids;
+    if (hand.length - ids.length < minKeep) {
+      // kartların bir kısmını elde tut
+      const drop = ids.findIndex((i) => !isWild(i));
+      ids = ids.slice(); ids.splice(ids.length - 1, 1);
+      if (hand.length - ids.length < minKeep) continue;
+    }
+    if (analyze(ids)) return ids;
+  }
+  return null;
+}
+
+// İlk ölü alınmadan: eli tek turda bitirecek bir plan var mı? Varsa ilk hamleyi döndürür.
+function planOut(game, seat) {
+  const h = game.hands[seat].slice();
+  const side = game.sideOf(seat);
+  const tables = game.melds.filter((m) => m.side === side)
+    .map((m) => ({ id: m.id, type: m.type, rank: m.rank, suit: m.suit, ids: m.cards.map((c) => c.id) }));
+  let first = null;
+  while (h.length > 1) {
+    let act = null;
+    outer: for (const t of tables)
+      for (const id of h) {
+        const a = analyze(t.ids.concat(id));
+        if (a && a.type === t.type && a.rank === t.rank && a.suit === t.suit) {
+          t.ids.push(id); h.splice(h.indexOf(id), 1);
+          act = { t: 'meld', ids: [id], meldId: t.id };
+          break outer;
+        }
+      }
+    if (!act) {
+      const ids = findNewMeld(h, 0);
+      if (!ids) return null;
+      const a = analyze(ids);
+      tables.push({ id: null, type: a.type, rank: a.rank, suit: a.suit, ids: ids.slice() });
+      for (const id of ids) h.splice(h.indexOf(id), 1);
+      act = { t: 'meld', ids };
+    }
+    first = first || act;
+  }
+  return first || { t: 'discard', id: h[0] };
+}
+
+function chooseDiscard(game, seat) {
+  const hand = game.hands[seat];
+  const side = game.sideOf(seat);
+  let pool = hand.filter((id) => !isWild(id));
+  if (!pool.length) pool = hand.slice();
+  let best = null;
+  let bestScore = Infinity;
+  for (const id of pool) {
+    let s = 0;
+    for (const o of hand) {
+      if (o === id || isWild(o)) continue;
+      if (rank(o) === rank(id)) s += 2;
+      if (suit(o) === suit(id)) {
+        const d = Math.abs(rank(o) - rank(id));
+        const dd = Math.min(d, 13 - d);
+        if (dd === 1) s += 3;
+        else if (dd === 2) s += 1.5;
+      }
+    }
+    for (const m of game.melds) {
+      if (m.side !== side) continue;
+      const a = analyze(m.cards.map((c) => c.id).concat(id));
+      if (a && a.type === m.type) s += 10;
+    }
+    s -= pts(id) * 0.05;
+    s += Math.random() * 0.3;
+    if (s < bestScore) { bestScore = s; best = id; }
+  }
+  return best;
+}
+
+// Sıradaki tek hamleyi döndürür. Oda, bu hamleleri aralıklı uygular.
+function botAction(game, seat) {
+  const side = game.sideOf(seat);
+  if (game.phase === 'cut') return { t: 'cut', frac: Math.random() };
+  if (game.phase === 'draw') {
+    const top = game.discardPile[game.discardPile.length - 1];
+    if (top !== undefined && !isWild(top) && game.discardPile.length >= 1) {
+      const opt = game.useOptions(top, game.hands[seat].concat(game.discardPile), side, seat);
+      const n = game.discardPile.length;
+      if (opt && (opt.meldId || (n >= 3 && n <= 9) || Math.random() < 0.15)) return { t: 'take' };
+    }
+    return game.stock.length ? { t: 'draw' } : { t: 'take' };
+  }
+  if (game.potUsed === 0) return planOut(game, seat) || { t: 'discard', id: chooseDiscard(game, seat) };
+  const hand = game.hands[seat];
+  const free = game.canTakePot(seat) || !game.needCanasta || game.sideHasCanasta(side);
+  const minKeep = free ? 1 : 2;
+  if (game.mustUse != null && hand.includes(game.mustUse)) {
+    const opt = game.useOptions(game.mustUse, hand, side, seat);
+    if (opt) return opt;
+  }
+  if (hand.length > minKeep) {
+    for (const m of game.melds) {
+      if (m.side !== side) continue;
+      for (const id of hand) {
+        if (isWild(id) && !(m.wilds === 0 && m.cards.length === 6)) continue;
+        const a = analyze(m.cards.map((c) => c.id).concat(id));
+        if (a && a.type === m.type && a.rank === m.rank && a.suit === m.suit && hand.length - 1 >= minKeep)
+          return { t: 'meld', ids: [id], meldId: m.id };
+      }
+    }
+    const ids = findNewMeld(hand, minKeep);
+    if (ids) return { t: 'meld', ids };
+  }
+  return { t: 'discard', id: chooseDiscard(game, seat) };
+}
+
+function applyAction(game, seat, a) {
+  switch (a.t) {
+    case 'cut': return game.cut(seat, a.frac);
+    case 'draw': return game.draw(seat);
+    case 'take': return game.takePile(seat);
+    case 'meld': return game.meld(seat, a.ids, a.meldId);
+    case 'discard': return game.discard(seat, a.id);
+    default: return { ok: false, err: 'Bilinmeyen hamle' };
+  }
+}
+
+module.exports = { Game, analyze, botAction, applyAction, rank, suit, isWild, pts, canastaBonus };
