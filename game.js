@@ -196,7 +196,7 @@ class Game {
     this.potOwner[this.potUsed] = seat;
     this.potUsed++;
     this.potTaken[seat] = true;
-    this.say(`${this.names[seat]} ${this.potUsed}. ölü desteyi aldı!`);
+    this.say(`${this.names[seat]} ${this.potUsed}. yer kağıdını aldı!`);
   }
   // kartı kullanma seçeneği: mevcut perlere ekleme ya da elden 2 kartla yeni per
   useOptions(card, hand, side, seat) {

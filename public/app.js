@@ -75,7 +75,7 @@ setInterval(() => {
     }).catch(() => {});
   }
 }, 3000);
-const waLink = (link, code) => 'https://wa.me/?text=' + encodeURIComponent(`Okey Buraco oynayalım! Oda kodu: ${code}\n${link}`);
+const waLink = (link, code) => 'https://wa.me/?text=' + encodeURIComponent(`SANSA oynayalım! Oda kodu: ${code}\n${link}`);
 
 // ------------------------------------------------------------ ikonlar
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -206,7 +206,7 @@ function renderInvite() {
 function renderHome() {
   if (inv && inv.code === home.code) return renderInvite();
   $root.innerHTML = `<div class="screen"><div class="panel">
-    <div class="logo"><div class="logocards">${card(0)}${card(25)}${card(1)}</div><h1>Okey Buraco</h1></div>
+    <div class="logo"><div class="logocards">${card(0)}${card(25)}${card(1)}</div><h1>SANSA</h1><span class="version">Mursel Version</span></div>
     <p class="sub">2 deste, tüm 2'ler okey. Arkadaşlarınla ya da botlarla oyna.</p>
     <label>Adın</label><input id="h-name" maxlength="14" placeholder="Takma adın" value="${esc(home.name)}">
     <div class="sect"><h3>🆕 Yeni oyun</h3>
@@ -260,7 +260,7 @@ function seatHTML(g, seat, pos) {
   const turn = g.turn === seat && (g.phase === 'draw' || g.phase === 'act') || (g.phase === 'cut' && g.cutter === seat);
   const rel = (seat - g.me + g.n) % g.n;
   const partner = g.mode === 'team' && rel === 2;
-  const pots = g.potTaken[seat] ? '<span class="tag">ölü ✓</span>' : '';
+  const pots = g.potTaken[seat] ? '<span class="tag">yer ✓</span>' : '';
   return `<div class="seat s-${pos} ${turn ? 'turn' : ''} ${partner ? 'partner' : ''}"><div class="badge">
     ${avatar(g.names[seat])}<div class="who"><div class="nm">${esc(plain(g.names[seat]))}</div>
     <div class="ct"><span class="mini-back"></span>${g.counts[seat]}${partner ? ' · eşin' : ''}${pots}</div></div></div></div>`;
@@ -281,7 +281,7 @@ function renderGame() {
   const me = g.me;
   const myTurn = g.turn === me && (g.phase === 'draw' || g.phase === 'act');
   selected = new Set([...selected].filter((id) => g.hand.includes(id)));
-  const posMap = { 4: ['bottom', 'left', 'top', 'right'], 3: ['bottom', 'left', 'right'], 2: ['bottom', 'top'] }[g.n];
+  const posMap = { 4: ['bottom', 'right', 'top', 'left'], 3: ['bottom', 'right', 'left'], 2: ['bottom', 'top'] }[g.n];
   const seatsAt = {};
   for (let r = 1; r < g.n; r++) seatsAt[posMap[r]] = (me + r) % g.n;
 
@@ -299,7 +299,7 @@ function renderGame() {
   syncZones(g);
   let hint = '';
   if (g.phase === 'draw' && myTurn) hint = '<b>Sıra sende.</b> Desteden çek ya da yığını al.';
-  else if (g.phase === 'act' && myTurn) hint = g.mustUse != null ? '❗ Yerden aldığın üst kartı (!) bir perde kullanmalısın.' : g.locked ? '🔒 İlk ölü alınmadı: per açarsan eli bu turda bitirmelisin, yoksa geri alınır.' : '<b>Sıra sende.</b> Per aç ya da pere ekle, sonra bir kart at.';
+  else if (g.phase === 'act' && myTurn) hint = g.mustUse != null ? '❗ Yerden aldığın üst kartı (!) bir perde kullanmalısın.' : g.locked ? '🔒 İlk yer kağıdı alınmadı: per açarsan eli bu turda bitirmelisin, yoksa geri alınır.' : '<b>Sıra sende.</b> Per aç ya da pere ekle, sonra bir kart at.';
   else if (g.phase === 'cut') hint = '';
   else hint = `${esc(plain(g.names[g.turn]))} oynuyor…`;
 
@@ -324,7 +324,7 @@ function renderGame() {
           <div class="pile click deck ${drawing ? 'glow' : ''}" data-a="draw"><div class="stack">${g.stock ? back() : '<div class="card slot"></div>'}<span class="count">${g.stock}</span></div><div class="lbl">Deste</div></div>
           <div class="pile click ${drawing ? 'glow' : ''}" data-a="take"><div class="stack disc">${top.length ? top.map((id) => card(id)).join('') : '<div class="card slot"></div>'}</div><div class="lbl">Yer · ${g.discard.count}</div></div>
           ${g.ground != null ? `<div class="pile ground"><div class="stack">${card(g.ground)}</div><div class="lbl">Yer kağıdı ${SY[g.groundSuit]}</div></div>` : ''}
-          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null ? 'gone' : ''}">${p.owner != null ? esc(plain(g.names[p.owner])) : 'Ölü ' + (i + 1)}</div>`).join('')}</div><div class="lbl">11'er kart</div></div>
+          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null ? 'gone' : ''}">${p.owner != null ? esc(plain(g.names[p.owner])) : 'Yer ' + (i + 1)}</div>`).join('')}</div><div class="lbl">Yer kağıtları</div></div>
         </div>
         <div class="log">${lastLog ? `<div>${esc(lastLog.msg)}</div>` : ''}</div>
         <div class="meldarea ${g.melds.length > 12 ? 'dense' : ''}">${meldZones}</div>
@@ -393,7 +393,7 @@ function overlay(g) {
     const title = g.phase === 'over' ? `🏆 Oyun bitti — ${esc(g.sideLabels[g.winner])} kazandı!` : (R.reason === 'out' ? `${esc(g.names[R.outSeat])} eli bitirdi` : 'Deste bitti');
     const host = S.lobby.host;
     return `<div class="overlay"><div class="panel"><h1 style="font-size:22px">${title}</h1>
-      <table class="res"><tr><th></th><th>Per</th><th>7'li</th><th>Bitiş</th><th>Elde</th><th>Ölü</th><th>El</th><th>Toplam</th></tr>${rows}</table>
+      <table class="res"><tr><th></th><th>Per</th><th>7'li</th><th>Bitiş</th><th>Elde</th><th>Yer</th><th>El</th><th>Toplam</th></tr>${rows}</table>
       <p class="help">Hedef: ${g.target} puan</p>
       ${g.phase === 'over' ? (host ? '<button class="btn wide" data-a="lobby">Yeni oyun (lobiye dön)</button>' : '<p class="help">Kurucunun yeni oyunu başlatması bekleniyor…</p>') : '<button class="btn wide" data-a="next">Sonraki el ▶</button>'}
     </div></div>`;
@@ -496,7 +496,7 @@ document.addEventListener('click', (e) => {
     case 'kick': if (confirm('Bu oyuncuyu odadan çıkarmak istiyor musun?')) send({ t: 'kick', seat: +el.dataset.seat }); return;
     case 'newgame': inv = null; home.code = ''; history.replaceState(null, '', '/'); return render();
     case 'share':
-      if (navigator.share) navigator.share({ title: 'Okey Buraco', text: 'Okey Buraco oynayalım! Odaya katıl:', url: el.dataset.link }).catch(() => {});
+      if (navigator.share) navigator.share({ title: 'SANSA', text: 'SANSA oynayalım! Odaya katıl:', url: el.dataset.link }).catch(() => {});
       return;
     case 'draw': return send({ t: 'draw' });
     case 'take': return send({ t: 'take' });
@@ -515,7 +515,7 @@ function openMenu() {
   const host = S.lobby.host;
   const d = document.createElement('div');
   d.className = 'overlay menu';
-  d.innerHTML = `<div class="panel"><h1 style="font-size:22px">Menü</h1>
+  d.innerHTML = `<div class="panel"><h1 style="font-size:22px">SANSA</h1><span class="version">Mursel Version</span>
     <p class="sub">Oda <b>${S.lobby.code}</b> · hedef ${S.game.target} puan</p>
     <div class="invite"><div class="linkbox">${esc(shareLink(S.lobby.code))}</div>
       <div class="row"><button class="btn small" data-m="copy">🔗 Davet bağlantısını kopyala</button>
