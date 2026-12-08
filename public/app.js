@@ -125,7 +125,8 @@ applySpacing();
 let zonesRound = -1;
 let freshIds = new Set(); // son çekilen kartlar, elde işaretli görünür
 function syncZones(g) {
-  if (zonesRound !== g.round) { zones = { L: [], H: [], R: [] }; brk = new Set(); zonesRound = g.round; }
+  const key = S.lobby.gameNo + ':' + g.round;
+  if (zonesRound !== key) { zones = { L: [], H: [], R: [] }; brk = new Set(); freshIds = new Set(); selected.clear(); zonesRound = key; }
   const set = new Set(g.hand);
   removeCards(new Set(allOrdered().filter((id) => !set.has(id))));
   const have = new Set([...zones.L, ...zones.H, ...zones.R]);
@@ -162,6 +163,7 @@ function zoneHTML(k, g) {
 
 // ------------------------------------------------------------ ekranlar
 function render() {
+  syncEndScreen();
   if (!S || !S.lobby) return renderHome();
   if (!S.game) return renderLobby();
   renderGame();
@@ -220,6 +222,20 @@ function renderHome() {
   </div></div>`;
 }
 
+// Masayı oyundaki gibi gösterir: sen altta, sıra sağa döner. Koltuğa dokununca oraya geçilir.
+function lobbyTableHTML(L, me) {
+  const pos = { 4: ['bottom', 'right', 'top', 'left'], 3: ['bottom', 'right', 'left'], 2: ['bottom', 'top'] }[L.n];
+  const chairs = L.seats.map((s, i) => {
+    const mine = i === me;
+    const team = L.settings.mode === 'team' ? (i % 2 === 0 ? 'A' : 'B') : '';
+    const name = s.kind === 'empty' ? 'Boş' : plain(s.name);
+    const note = mine ? 'sen' : team && i % 2 === me % 2 ? 'eşin' : s.kind === 'bot' ? 'bot' : 'geç';
+    return `<button class="chair c-${pos[(i - me + L.n) % L.n]} ${mine ? 'mine' : ''} ${team}" ${mine ? 'disabled' : `data-a="sit" data-seat="${i}"`}>
+      <b>${esc(name)}</b><span>${team ? 'Takım ' + team + ' · ' : ''}${note}</span></button>`;
+  }).join('');
+  return `<div class="ltable"><div class="felt">SANSA</div>${chairs}</div><p class="help" style="text-align:center">Yerini değiştirmek için masada bir koltuğa dokun.</p>`;
+}
+
 function renderLobby() {
   const L = S.lobby, me = S.seat;
   const link = shareLink(L.code);
@@ -231,13 +247,16 @@ function renderLobby() {
     let act = '';
     if (s.kind === 'empty') act = (L.host ? `<button class="btn small ghost" data-a="bot" data-seat="${i}" data-on="1">+ Bot</button>` : '') + `<button class="btn small" data-a="sit" data-seat="${i}">Otur</button>`;
     else if (s.kind === 'bot') act = (L.host ? `<button class="btn small ghost" data-a="bot" data-seat="${i}" data-on="0">Kaldır</button>` : '') + `<button class="btn small" data-a="sit" data-seat="${i}">Otur</button>`;
-    else if (L.host && !mine) act = `<button class="btn small ghost" data-a="kick" data-seat="${i}">At</button>`;
+    else if (!mine) act = (L.host ? `<button class="btn small ghost" data-a="kick" data-seat="${i}">At</button>` : '')
+      + (L.swaps.some((x) => x.from === me && x.to === i) ? '<span class="tm">onay bekleniyor…</span>' : `<button class="btn small" data-a="sit" data-seat="${i}">Yer değiştir</button>`);
     const who = s.kind === 'empty' ? '<i style="opacity:.5">boş (başlayınca bot)</i>'
       : (s.kind === 'human' ? `<span class="dot ${s.online ? 'on' : ''}"></span>` : '') + (i === L.hostSeat ? '👑 ' : '') + esc(s.name) + (mine ? ' (sen)' : '');
     return `<div class="seatrow ${mine ? 'me' : ''}"><span class="tm">${team}</span><span class="nm">${who}</span>${act}</div>`;
   }).join('');
   $root.innerHTML = `<div class="screen"><div class="panel">
     <h1>Oda</h1><div class="code">${L.code}</div>
+    ${L.swaps.filter((x) => x.to === me).map((x) => `<div class="swapask"><span><b>${esc(L.seats[x.from].name)}</b> seninle yer değiştirmek istiyor.</span>
+      <button class="btn small" data-a="swapYes" data-seat="${x.from}">Kabul et</button><button class="btn small ghost" data-a="swapNo" data-seat="${x.from}">Hayır</button></div>`).join('')}
     <div class="invite">
       <div class="linkbox">${esc(link)}</div>
       <div class="row"><button class="btn small" data-a="copy" data-link="${esc(link)}">🔗 Bağlantıyı kopyala</button>
@@ -247,6 +266,7 @@ function renderLobby() {
       ${local && !(lan && lan.lan.length) ? '<p class="help">Arkadaşların bu adrese erişemez: sunucuyu herkesin erişebildiği bir adreste çalıştır ya da aynı Wi-Fi\'deki IP adresini kullan.</p>' : local ? '<p class="help">Bağlantı, aynı Wi-Fi/ağdaki arkadaşların için hazırlandı. İnternetten oynayacaksan sunucuyu internete açık bir yere kurman gerekir.</p>' : ''}
     </div>
     <h3 style="margin:14px 0 0">Oyuncular · ${humans}/${L.n}</h3>
+    ${lobbyTableHTML(L, me)}
     <div class="seatlist">${rows}</div>
     ${L.settings.mode === 'team' ? '<p class="help">Karşılıklı oturanlar eştir: Takım A = 1. ve 3. koltuk, Takım B = 2. ve 4. koltuk.</p>' : ''}
     ${L.host ? `<div class="sect"><h3>⚙️ Ayarlar</h3>${setupHTML('lobby', L.settings)}</div>
@@ -361,8 +381,9 @@ function renderGame() {
 let revealRound = 0;
 function showReveal(g) {
   const ci = g.cutInfo;
-  if (!ci || revealRound === g.round || g.phase === 'cut') return;
-  revealRound = g.round;
+  const key = S.lobby.gameNo + ':' + g.round;
+  if (!ci || revealRound === key || g.phase === 'cut' || g.phase === 'over') return;
+  revealRound = key;
   const d = document.createElement('div');
   d.className = 'overlay menu';
   d.innerHTML = `<div class="panel" style="text-align:center"><h1 style="font-size:20px">✂️ ${esc(g.names[ci.seat])} desteyi kesti</h1>
@@ -386,19 +407,59 @@ function overlay(g) {
     }
     return `<div class="overlay"><div class="panel"><h1>Deste kesiliyor…</h1><p class="sub">${esc(g.names[g.cutter])} desteyi kesiyor.</p></div></div>`;
   }
-  if (g.phase === 'roundEnd' || g.phase === 'over') {
-    const R = g.result;
-    const cell = (v, neg) => `<td class="${v ? (neg ? 'neg' : 'pos') : ''}">${v ? (neg ? '−' : '+') + v : '0'}</td>`;
-    const rows = R.sides.map((s, i) => `<tr><td>${sideName(g.sideLabels[i])}</td>${cell(s.table)}${cell(s.bonus)}${cell(s.out)}${cell(s.hand, 1)}${cell(s.pot, 1)}<td><b>${s.total >= 0 ? '+' : ''}${s.total}</b></td><td><b>${R.scores[i]}</b></td></tr>`).join('');
-    const title = g.phase === 'over' ? `🏆 Oyun bitti — ${esc(g.sideLabels[g.winner])} kazandı!` : (R.reason === 'out' ? `${esc(g.names[R.outSeat])} eli bitirdi` : 'Deste bitti');
-    const host = S.lobby.host;
+  if (g.phase === 'roundEnd') {
+    const title = g.result.reason === 'out' ? `${esc(plain(g.names[g.result.outSeat]))} eli bitirdi` : 'Deste bitti';
     return `<div class="overlay"><div class="panel"><h1 style="font-size:22px">${title}</h1>
-      <table class="res"><tr><th></th><th>Per</th><th>7'li</th><th>Bitiş</th><th>Elde</th><th>Yer</th><th>El</th><th>Toplam</th></tr>${rows}</table>
+      ${resultTable(g)}
       <p class="help">Hedef: ${g.target} puan</p>
-      ${g.phase === 'over' ? (host ? '<button class="btn wide" data-a="lobby">Yeni oyun (lobiye dön)</button>' : '<p class="help">Kurucunun yeni oyunu başlatması bekleniyor…</p>') : '<button class="btn wide" data-a="next">Sonraki el ▶</button>'}
+      <button class="btn wide" data-a="next">Sonraki el ▶</button>
     </div></div>`;
   }
   return '';
+}
+
+function resultTable(g) {
+  const R = g.result;
+  const cell = (v, neg) => `<td class="${v ? (neg ? 'neg' : 'pos') : ''}">${v ? (neg ? '−' : '+') + v : '0'}</td>`;
+  const rows = R.sides.map((s, i) => `<tr><td>${sideName(g.sideLabels[i])}</td>${cell(s.table)}${cell(s.bonus)}${cell(s.out)}${cell(s.hand, 1)}${cell(s.pot, 1)}<td><b>${s.total >= 0 ? '+' : ''}${s.total}</b></td><td><b>${R.scores[i]}</b></td></tr>`).join('');
+  return `<table class="res"><tr><th></th><th>Per</th><th>7'li</th><th>Bitiş</th><th>Elde</th><th>Yer</th><th>El</th><th>Toplam</th></tr>${rows}</table>`;
+}
+
+// Kazanana konfeti, kaybedene yağmur
+function syncEndScreen() {
+  let el = document.getElementById('end');
+  const g = S && S.game;
+  if (!g || g.phase !== 'over') { el?.remove(); return; }
+  const key = S.lobby.code + ':' + S.lobby.gameNo;
+  if (!el || el.dataset.key !== key) {
+    el?.remove();
+    document.querySelectorAll('.overlay.menu').forEach((x) => x.remove());
+    const won = g.winner === g.mySide;
+    const team = g.mode === 'team';
+    const colors = ['#f2c14e', '#ff6b6b', '#4ade80', '#60a5fa', '#f472b6', '#fff'];
+    const bits = Array.from({ length: won ? 90 : 60 }, (_, i) => `<i style="left:${(Math.random() * 100).toFixed(1)}%;animation-delay:-${(Math.random() * 4).toFixed(2)}s;animation-duration:${(won ? 2.6 + Math.random() * 2 : 0.9 + Math.random() * 0.8).toFixed(2)}s${won ? ';background:' + colors[i % colors.length] : ''}"></i>`).join('');
+    el = document.createElement('div');
+    el.id = 'end';
+    el.className = 'overlay end ' + (won ? 'won' : 'lost');
+    el.dataset.key = key;
+    el.innerHTML = `<div class="bits">${bits}</div><div class="panel">
+      <div class="emoji">${won ? '🏆' : '😔'}</div>
+      <h1>${won ? (team ? 'Tebrikler, kazandınız!' : 'Tebrikler, kazandın!') : (team ? 'Kaybettiniz' : 'Kaybettin')}</h1>
+      <p class="sub">${won ? 'Harika oynadın.' : sideName(g.sideLabels[g.winner]) + ' kazandı. Rövanşta görüşürüz!'}</p>
+      ${resultTable(g)}
+      <div class="rematch"></div></div>`;
+    document.body.appendChild(el);
+  }
+  const L = S.lobby;
+  const mine = L.rematch.includes(S.seat);
+  const askers = L.rematch.filter((i) => i !== S.seat).map((i) => esc(g.names[i])).join(', ');
+  const need = L.seats.filter((s) => s.kind === 'human' && s.online).length;
+  el.querySelector('.rematch').innerHTML = `
+    ${mine ? `<p class="waiting">Rövanş isteğin gönderildi, bekleniyor… (${L.rematch.length}/${need})</p>`
+      : askers ? `<p class="waiting"><b>${askers}</b> rövanş istiyor!</p><div class="row"><button class="btn" data-a="rematch">Kabul et</button><button class="btn ghost" data-a="rematchNo">Hayır</button></div>`
+      : '<button class="btn wide" data-a="rematch">🔁 Rövanş iste</button>'}
+    ${L.host ? '<button class="btn ghost wide" data-a="lobby">🪑 Masaya dön (koltuk değiştir)</button>' : '<p class="help">Koltuk değiştirmek için kurucu masaya dönebilir.</p>'}
+    <button class="btn ghost wide" data-a="leave">Odadan çık</button>`;
 }
 
 // ------------------------------------------------------------ olaylar
@@ -451,6 +512,10 @@ document.addEventListener('click', (e) => {
     case 'pick': inv.pick = inv.pick === +el.dataset.seat ? null : +el.dataset.seat; return renderInvite();
     case 'bot': return send({ t: 'bot', seat: +el.dataset.seat, on: el.dataset.on === '1' });
     case 'sit': return send({ t: 'sit', seat: +el.dataset.seat });
+    case 'swapYes': return send({ t: 'swapReply', from: +el.dataset.seat, ok: true });
+    case 'swapNo': return send({ t: 'swapReply', from: +el.dataset.seat, ok: false });
+    case 'rematch': return send({ t: 'rematch' });
+    case 'rematchNo': return send({ t: 'rematchNo' });
     case 'start': return send({ t: 'start' });
     case 'auto': {
       const r = autoArrange(g.hand);

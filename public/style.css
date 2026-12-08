@@ -354,4 +354,49 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .act { flex-direction: row; gap: 6px; padding: 6px 2px; }
 }
 
+/* ================= lobi masası ================= */
+.ltable { position: relative; height: 210px; margin-top: 12px; }
+.felt { position: absolute; inset: 42px 54px; display: grid; place-items: center; border-radius: 99px; background: radial-gradient(circle, #1b8a60, #0d523a); border: 5px solid #6b4a24; box-shadow: inset 0 0 20px rgba(0,0,0,.4); font: 700 15px var(--serif); letter-spacing: 4px; color: rgba(255,255,255,.28); }
+.chair { position: absolute; z-index: 1; width: 112px; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 4px; border-radius: 12px; background: #12392c; border: 1.5px solid var(--line); box-shadow: 0 4px 10px rgba(0,0,0,.35); }
+.chair b { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.chair span { font-size: 10px; color: var(--muted); }
+.chair.A { border-color: rgba(242,193,78,.55); } .chair.B { border-color: rgba(125,170,255,.55); }
+.chair.mine { background: #4a3b12; border-color: var(--gold); cursor: default; }
+.c-top { top: 0; left: calc(50% - 56px); } .c-bottom { bottom: 0; left: calc(50% - 56px); }
+.c-left { left: 0; top: calc(50% - 22px); } .c-right { right: 0; top: calc(50% - 22px); }
+.swapask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(242,193,78,.16); border: 1px solid var(--gold); font-size: 13px; }
+.swapask span { flex: 1 1 100%; }
+.swapask .btn { flex: 1; }
+
+/* ================= oyun sonu ================= */
+.overlay.end { z-index: 30; }
+.end.won { background: radial-gradient(circle at 50% 30%, rgba(120,88,10,.88), rgba(3,12,9,.95) 70%); }
+.end.lost { background: radial-gradient(circle at 50% 30%, rgba(30,45,70,.92), rgba(3,7,12,.97) 70%); }
+.end .panel { position: relative; z-index: 1; animation: endpop .6s cubic-bezier(.2,1.5,.4,1); }
+@keyframes endpop { from { transform: scale(.5); opacity: 0; } }
+.end h1 { font-size: 30px; }
+.end.won h1 { color: var(--gold2); animation: shine 1.4s ease-in-out infinite; }
+.end.lost h1 { color: #b9cbe6; }
+.emoji { font-size: 72px; line-height: 1.15; }
+.won .emoji { animation: bounce 1s ease-in-out infinite; }
+.lost .emoji { animation: sad 2.4s ease-in-out infinite; }
+@keyframes shine { 50% { text-shadow: 0 0 22px rgba(242,193,78,.9); } }
+@keyframes bounce { 50% { transform: translateY(-12px) scale(1.12) rotate(6deg); } }
+@keyframes sad { 25% { transform: rotate(-9deg) translateY(4px); } 75% { transform: rotate(9deg) translateY(4px); } }
+.bits { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.bits i { position: absolute; top: -20px; animation: fall linear infinite; }
+.won .bits i { width: 9px; height: 14px; border-radius: 2px; z-index: 2; }
+.lost .bits i { width: 2px; height: 16px; background: rgba(150,185,235,.45); }
+@keyframes fall { to { transform: translateY(105vh) rotate(720deg); } }
+.lost .bits i { animation-name: rain; }
+@keyframes rain { to { transform: translateY(105vh); } }
+.rematch .row { margin-top: 8px; }
+.waiting { margin: 12px 0 0; color: var(--gold2); font-size: 14px; }
+@media (max-width: 760px), (max-height: 500px) {
+  .end h1 { font-size: 24px; }
+  .emoji { font-size: 52px; }
+}
+@media (max-height: 500px) { .emoji { display: none; } }
+
+@media (prefers-reduced-motion: reduce) { .bits { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

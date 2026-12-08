@@ -56,6 +56,24 @@ class Room {
     this.timer = null;
     this.hostToken = null;
     this.touched = Date.now();
+    this.gameNo = 0;
+    this.rematch = new Set(); // rövanş isteyenlerin token'ları
+    this.swaps = new Map(); // yer değiştirme isteği: isteyen token -> istenen token
+  }
+  seatOf(token) { return token ? this.seats.findIndex((s) => s.kind === 'human' && s.token === token) : -1; }
+  // ayrılıp giden oyuncuların koltukları boşalsın
+  dropLeft() {
+    for (let i = 0; i < 4; i++) if (this.seats[i].kind === 'human' && !this.seats[i].token) this.seats[i] = { kind: 'empty' };
+  }
+  // oyundaki herkes (botlar ve uzun süredir kopuk olanlar hariç) isteyince rövanş başlar
+  checkRematch() {
+    if (!this.game || this.game.phase !== 'over' || !this.rematch.size) return false;
+    const waiting = this.seats.slice(0, this.n).some((s, i) => s.kind === 'human' && s.token && !this.isAuto(i) && !this.rematch.has(s.token));
+    if (waiting) return false;
+    this.dropLeft();
+    this.startGame();
+    this.notify('Rövanş başladı!');
+    return true;
   }
   get n() { return this.settings.mode === 'team' ? 4 : this.settings.n; }
   humanCount() { return this.seats.filter((s) => s.kind === 'human' && s.ws).length; }
@@ -72,6 +90,9 @@ class Room {
       seats: this.seats.slice(0, this.n).map((s) => ({ kind: s.kind, name: s.name || null, online: !!s.ws })),
       hostSeat: this.seats.findIndex((s) => s.token && s.token === this.hostToken),
       host: seat >= 0 && this.seats[seat].token === this.hostToken,
+      gameNo: this.gameNo,
+      rematch: [...this.rematch].map((t) => this.seatOf(t)).filter((i) => i >= 0),
+      swaps: [...this.swaps].map(([a, b]) => ({ from: this.seatOf(a), to: this.seatOf(b) })).filter((x) => x.from >= 0 && x.to >= 0),
     };
   }
   notify(msg) {
@@ -132,12 +153,25 @@ class Room {
     this.broadcast();
   }
 
+  // iki koltuğun sahibi (oyuncu, bot ya da boş) yer değiştirir
+  swapSeats(a, b) {
+    [this.seats[a], this.seats[b]] = [this.seats[b], this.seats[a]];
+    for (const i of [a, b]) {
+      const s = this.seats[i];
+      if (s.token) this.swaps.delete(s.token);
+      if (s.ws) { s.ws.seat = i; send(s.ws, { t: 'joined', code: this.code, token: s.token, seat: i }); }
+    }
+  }
+
   startGame() {
+    this.gameNo++;
+    this.rematch.clear();
+    this.swaps.clear();
     for (let i = 0; i < this.n; i++) {
       const s = this.seats[i];
       if (s.kind === 'empty') {
         const used = new Set(this.seats.map((x) => x.name));
-        const name = BOT_NAMES.find((x) => !used.has('🤖 ' + x)) || 'Bot' + i;
+        const name = BOT_NAMES.find((x) => !used.has('🤖 ' + x) && !used.has(x)) || 'Bot' + i;
         this.seats[i] = { kind: 'bot', name: '🤖 ' + name };
       }
     }
@@ -193,6 +227,8 @@ wss.on('connection', (ws) => {
       s.ws = null;
       s.discAt = Date.now();
       if (!room.game && s.kind === 'human') setTimeout(() => room.vacateIfGone(s), LOBBY_GRACE);
+      // kopan oyuncu dönmezse rövanş onu beklemesin
+      setTimeout(() => { if (room.checkRematch()) room.broadcast(); }, 13000);
       room.broadcast();
     }
   });
@@ -265,11 +301,40 @@ function handle(ws, m) {
     case 'sit': {
       if (g) return;
       const to = m.seat | 0;
-      if (to < 0 || to >= room.n || room.seats[to].kind === 'human') return;
-      room.seats[to] = room.seats[seat];
-      room.seats[seat] = { kind: 'empty' };
-      ws.seat = to;
-      send(ws, { t: 'joined', code: room.code, token: room.seats[to].token, seat: to });
+      if (to < 0 || to >= room.n || to === seat) return;
+      const other = room.seats[to];
+      if (other.kind === 'human') {
+        // dolu koltuk: karşı tarafın onayı gerekir
+        if (!other.ws) return err(`${other.name} şu an bağlı değil.`);
+        room.swaps.set(room.seats[seat].token, other.token);
+        return room.broadcast();
+      }
+      room.swapSeats(seat, to);
+      return room.broadcast();
+    }
+    case 'swapReply': {
+      if (g) return;
+      const from = m.from | 0;
+      const asker = room.seats[from];
+      const me = room.seats[seat];
+      if (!asker || asker.kind !== 'human' || room.swaps.get(asker.token) !== me.token) return;
+      room.swaps.delete(asker.token);
+      if (m.ok) {
+        room.swapSeats(seat, from);
+        room.notify(`${asker.name} ve ${me.name} yer değiştirdi.`);
+      } else send(asker.ws, { t: 'note', msg: `${me.name} yer değiştirmek istemedi.` });
+      return room.broadcast();
+    }
+    case 'rematch': {
+      if (!g || g.phase !== 'over') return;
+      room.rematch.add(room.seats[seat].token);
+      room.checkRematch();
+      return room.broadcast();
+    }
+    case 'rematchNo': {
+      if (!g || g.phase !== 'over' || !room.rematch.size) return;
+      room.rematch.clear();
+      room.notify(`${room.seats[seat].name} rövanşı kabul etmedi.`);
       return room.broadcast();
     }
     case 'bot': {
@@ -290,6 +355,8 @@ function handle(ws, m) {
     case 'lobby': {
       if (!g || !isHost) return;
       room.game = null;
+      room.rematch.clear();
+      room.dropLeft();
       for (let i = 0; i < 4; i++) if (room.seats[i].kind === 'bot') room.seats[i] = { kind: 'empty' };
       return room.broadcast();
     }
@@ -304,6 +371,7 @@ function handle(ws, m) {
         room.hostToken = nh ? nh.token : null;
       }
       send(ws, { t: 'left' });
+      room.checkRematch();
       return room.broadcast();
     }
     case 'cut': case 'draw': case 'take': case 'meld': case 'discard': {
