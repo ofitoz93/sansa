@@ -154,11 +154,14 @@ function removeCards(ids) {
 }
 const sortGroups = (k) => setGroups(k, groupsOf(k).map((gr) => sortedHand(gr)));
 const allOrdered = () => [...zones.L, ...zones.H, ...zones.R];
-function zoneHTML(k, g) {
-  const name = { L: 'Sol alan', H: 'Elin', R: 'Sağ alan' }[k];
-  const label = { L: 'Sol alana sürükle', H: 'Elin', R: 'Sağ alana sürükle' }[k];
-  const head = `<div class="zhead"><span>${name} · <b>${zones[k].length}</b></span><button class="zsort" data-a="zsort" data-z="${k}" title="Bu alanı sırala">⇅</button></div>`;
-  return `<div class="zcol zc${k}">${head}<div class="hand zone z${k} ${zones[k].length ? '' : 'empty'}" data-zone="${k}" data-label="${label}">${groupsOf(k).map((gr) => `<div class="grp">${gr.map((id) => card(id, (selected.has(id) ? 'sel ' : '') + (g.mustUse === id ? 'must ' : '') + (freshIds.has(id) ? 'fresh' : ''))).join('')}</div>`).join('')}</div></div>`;
+function zoneHTML(k, g, canOpen) {
+  const rules = window.GameRules;
+  const grps = groupsOf(k).map((gr) => {
+    const ok = canOpen && gr.length >= 3 && rules && rules.analyze(gr);
+    const open = ok ? `<button class="gopen" data-a="openGroup" data-ids="${gr.join(',')}" title="Bu peri aç">Per aç ▲</button>` : '';
+    return `<div class="grp ${ok ? 'valid' : ''}">${open}${gr.map((id) => card(id, (selected.has(id) ? 'sel ' : '') + (g.mustUse === id ? 'must ' : '') + (freshIds.has(id) ? 'fresh' : ''))).join('')}</div>`;
+  }).join('');
+  return `<div class="zcol zc${k}"><div class="hand zone z${k}" data-zone="${k}">${grps}</div></div>`;
 }
 
 // ------------------------------------------------------------ ekranlar
@@ -356,15 +359,9 @@ function renderGame() {
         <div class="status">${avatar(g.names[me])}<span class="hint">${hint}</span></div>
         <div class="tools">
           ${tool('auto', 'auto', 'auto', 'Diz', '', 'Perleri bulup eli otomatik dizer')}
-          ${tool('', 'toZone', 'left', 'Sola', 'data-z="L"', 'Seçili kartları sol alana ayır')}
-          ${tool('', 'toZone', 'right', 'Sağa', 'data-z="R"', 'Seçili kartları sağ alana ayır')}
-          ${tool('', 'group', 'group', 'Per ayır', '', 'Seçili kartları ayrı per yap / birleştir')}
-          ${tool('', 'gather', 'gather', 'Topla')}
-          ${tool('', 'spacing', 'spacing', { tight: 'Sıkı', normal: 'Normal', wide: 'Geniş' }[spacing], '', 'Kartlar arası boşluk')}
-          ${tool('', 'sort', 'sort', sortMode === 'suit' ? 'Takım' : 'Sayı', '', 'Sırala')}
         </div>
       </div>
-      <div class="zones">${zoneHTML('L', g)}${zoneHTML('H', g)}${zoneHTML('R', g)}</div>
+      <div class="zones">${zoneHTML('H', g, acting)}</div>
       <div class="actions">
         ${act('draw', 'deck', 'Desteden çek', drawing)}
         ${act('take', 'take', 'Yığını al', drawing && g.discard.count)}
@@ -524,6 +521,7 @@ document.addEventListener('click', (e) => {
       toast(r.melds ? `${r.melds} hazır per dizildi ✓` : 'Hazır per yok; yakın kartlar yan yana dizildi.', true);
       return renderGame();
     }
+    case 'openGroup': { const ids = el.dataset.ids.split(',').map(Number); selected.clear(); return send({ t: 'meld', ids }); }
     case 'sort': for (const id of zones.H) brk.delete(id); zones.H = sortedHand(zones.H); sortMode = sortMode === 'suit' ? 'rank' : 'suit'; return renderGame();
     case 'toZone': {
       if (!selected.size) return toast('Önce ayırmak istediğin kartları seç.');

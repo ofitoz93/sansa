@@ -189,22 +189,19 @@ a.btn { text-decoration: none; text-align: center; }
 .tool.auto { background: linear-gradient(180deg, var(--gold2), var(--gold)); color: var(--gold-ink); }
 
 /* ---------- el ve yan alanlar ---------- */
-.zones { display: grid; grid-template-columns: minmax(130px, 1.2fr) 3.4fr minmax(130px, 1.2fr); gap: 8px; align-items: stretch; }
+.zones { display: block; }
 .zcol { display: flex; flex-direction: column; min-width: 0; }
 .zhead { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 3px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .zhead b { color: var(--text); }
 .zsort { min-width: 28px; padding: 1px 7px; border: 0; border-radius: 7px; background: var(--soft); font-size: 12px; }
 .zone { position: relative; flex: 1; min-width: 0; border-radius: 14px; }
 .hand { display: flex; flex-wrap: wrap; justify-content: safe center; align-content: flex-start; column-gap: 14px; row-gap: 14px; min-height: calc(var(--ch) + 22px); padding: 14px 4px 6px; }
-.zone .grp { display: flex; flex: none; flex-wrap: wrap; row-gap: 12px; max-width: 100%; }
-.zone.zL, .zone.zR { justify-content: flex-start; padding: 12px 8px 6px; border: 1.5px dashed var(--line); overflow-x: hidden; overflow-y: auto; max-height: calc((var(--ch) + 22px) * 2); }
-.zcL .zone { border-color: rgba(125,170,255,.38); background: rgba(80,130,255,.08); }
-.zcR .zone { border-color: rgba(255,175,105,.38); background: rgba(255,150,70,.08); }
-.zcL .zhead { color: #a9c7ff; } .zcR .zhead { color: #ffcb98; }
-.zone.empty::after { content: attr(data-label); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; text-align: center; opacity: .35; pointer-events: none; }
+/* Satır başındaki kart da negatif boşlukla sola kaymasın diye grup kendi soluna pay bırakır */
+.zone .grp { position: relative; display: flex; flex: none; flex-wrap: wrap; row-gap: 12px; max-width: 100%; padding-left: var(--ov-h); }
+.gopen { position: absolute; z-index: 3; left: calc(var(--ov-h) + 2px); top: -15px; height: 19px; padding: 0 8px; border: 0; border-radius: 99px; background: linear-gradient(180deg, var(--gold2), var(--gold)); color: var(--gold-ink); font-size: 10.5px; font-weight: 800; line-height: 19px; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+.gopen:active { transform: scale(.94); }
+.zone .grp.valid .card:last-child { box-shadow: -1px 2px 5px rgba(0,0,0,.35), 0 0 0 1.5px rgba(242,193,78,.7); }
 .hand .card { margin-left: calc(var(--ov-h) * -1); cursor: grab; touch-action: none; transition: transform .14s cubic-bezier(.3,1.5,.5,1), box-shadow .14s; }
-.zone.zL .card, .zone.zR .card { margin-left: calc(var(--ov-s) * -1); }
-.hand .card:first-child, .zone.zL .card:first-child, .zone.zR .card:first-child { margin-left: 0; }
 .hand .card.fresh { box-shadow: 0 0 0 2px #4ade80, 0 0 12px rgba(74,222,128,.6); }
 .hand .card.sel { transform: translateY(-12px); box-shadow: 0 0 0 3px var(--gold), 0 10px 16px rgba(0,0,0,.5); }
 .hand .card.must::before { content: "!"; position: absolute; top: -8px; right: -4px; width: 18px; height: 18px; border-radius: 50%; background: #e53935; color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
@@ -262,14 +259,13 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .seat .ct { font-size: 11px; }
   .me { padding: 6px 6px 0; border-radius: 16px 16px 0 0; }
   .me .info { gap: 5px; margin-bottom: 4px; }
-  .status { flex-basis: 100%; }
+  .status { flex: 1 1 0; }
   .status .av { display: none; }
-  .hint { flex: 1; font-size: 11.5px; text-align: center; }
+  .hint { flex: 1; font-size: 11.5px; text-align: left; }
   /* tüm araçlar kaydırmadan sığsın */
-  .tools { width: 100%; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-  .tool, .tool.auto { flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: 5px 0 4px; font-size: 9.5px; }
-  .tool span { display: block; max-width: 100%; overflow: hidden; }
-  .zhead { font-size: 10px; padding-bottom: 1px; }
+  .tools { flex: none; }
+  .tool, .tool.auto { flex-direction: row; justify-content: center; gap: 5px; padding: 6px 14px; font-size: 12px; }
+  .tool span, .tool.auto span { display: inline; }
   .hand { column-gap: 8px; row-gap: 12px; min-height: calc(var(--ch) + 18px); padding: 12px 2px 4px; }
   .hand .card.sel { transform: translateY(-10px); }
   .actions { gap: 5px; padding: 6px 0 7px; }
@@ -296,11 +292,6 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .piles { gap: 15px; --cw: 44px; --ch: 63px; }
   .pots { flex-direction: column; gap: 3px; }
   .pot { width: 46px; height: 30px; font-size: 9px; border-width: 1.5px; border-radius: 6px; }
-  .zones { grid-template-columns: 1fr 1fr; grid-template-areas: "h h" "l r"; gap: 5px; }
-  .zcH { grid-area: h; } .zcL { grid-area: l; } .zcR { grid-area: r; }
-  .zone.zL, .zone.zR { min-height: 34px; max-height: calc(var(--ch) * 1.5); padding: 10px 6px 4px; }
-  .zone.zL:not(.empty), .zone.zR:not(.empty) { min-height: calc(var(--ch) + 14px); }
-  .zone.empty::after { font-size: 11px; }
 }
 
 /* ---------- kısa telefon: perlere yer aç ---------- */
@@ -315,10 +306,7 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .meldzone h4 { margin-bottom: 3px; font-size: 11px; }
   .hint { font-size: 10.5px; }
   .tool, .tool.auto { padding: 4px 0; }
-  .tool span, .tool.auto span { display: none; }
-  .zhead { display: none; }
   .hand { row-gap: 8px; min-height: calc(var(--ch) + 14px); padding-top: 10px; }
-  .zone.zL, .zone.zR { min-height: 26px; padding-top: 8px; }
   .act { flex-direction: row; gap: 4px; padding: 8px 2px; font-size: 10.5px; }
   .act svg { display: none; }
 }
@@ -344,12 +332,10 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .meldzone h4 { margin-bottom: 2px; font-size: 10px; }
   .me { padding-top: 4px; }
   .me .info { flex-wrap: nowrap; margin-bottom: 2px; }
-  .status { display: none; }
-  .zones { grid-template-columns: 1fr 4.2fr 1fr; gap: 4px; }
-  .zone.zL, .zone.zR { padding: 8px 3px 3px; }
-  .zone.empty::after { content: none; }
+  .status { flex: 1; }
+  .hint { font-size: 10.5px; }
   .hand { min-height: calc(var(--ch) + 14px); padding-top: 10px; row-gap: 10px; }
-  .tool, .tool.auto { flex-direction: row; gap: 4px; padding: 4px 0; }
+  .tool, .tool.auto { flex-direction: row; gap: 4px; padding: 4px 12px; }
   .actions { padding: 4px 0 5px; }
   .act { flex-direction: row; gap: 6px; padding: 6px 2px; }
 }
@@ -400,3 +386,11 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
 
 @media (prefers-reduced-motion: reduce) { .bits { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- telefon: perler daha sıkı üst üste, yan yana sığsın (5+ kartlık per alta düşmesin) ---------- */
+@media (max-width: 760px), (max-height: 500px) {
+  .melds { gap: 6px; }
+  .meld { padding: 2px; }
+  .meld .card { margin-left: calc(var(--mw) * -.56); }
+  .meld .card:first-child { margin-left: 0; }
+}

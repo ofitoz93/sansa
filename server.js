@@ -16,6 +16,13 @@ const lanAddrs = () => Object.values(os.networkInterfaces()).flat().filter((i) =
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
 
 const server = http.createServer((req, res) => {
+  if (req.url.split('?')[0] === '/rules.js') {
+    return fs.readFile(path.join(__dirname, 'game.js'), 'utf8', (e, src) => {
+      if (e) { res.writeHead(500); return res.end(); }
+      res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-cache' });
+      res.end('(function(){var module={exports:{}};' + src + '\n;window.GameRules=module.exports;})();');
+    });
+  }
   if (req.url.startsWith('/api/info')) return json(res, { lan: lanAddrs(), port: Number(PORT) });
   if (req.url.startsWith('/api/room/')) {
     const code = decodeURIComponent(req.url.slice(10).split('?')[0]).toUpperCase();
