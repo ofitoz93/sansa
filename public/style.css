@@ -414,11 +414,11 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
 /* Eşine "kaç okeyin var?" sorusu */
 .tool.ask { background: linear-gradient(180deg, #8b5cf6, #6a2bd8); color: #fff; }
 .tools .tool.ask span { display: inline; }
-.askb { display: inline-block; margin-top: 5px; padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #fff3c4; color: #3a1590; box-shadow: 0 3px 8px rgba(0,0,0,.35); animation: pop .22s ease-out; }
+.askb { display: inline-block; margin-top: 5px; padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #fff3c4; color: #3a1590; box-shadow: 0 3px 8px rgba(0,0,0,.35); }
 .askb.q { background: #ede4ff; }
 .askb.wait { background: rgba(255,255,255,.14); color: var(--muted); font-weight: 600; }
 .askb.ans { background: linear-gradient(180deg, #ffe9a8, #f2c14e); color: #3a1590; }
-.status .askb { margin: 0 0 0 8px; }
+.status .askb { margin: 0; flex: none; }
 .askpanel .asknums { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; margin: 6px 0 12px; }
 .askpanel .asknums .btn { margin: 0; padding: 12px 0; font-size: 18px; font-weight: 800; }
 .tool.ask.off { background: var(--soft); color: var(--muted); }

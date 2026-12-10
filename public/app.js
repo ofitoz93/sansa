@@ -379,7 +379,7 @@ function renderGame() {
     </div>
     <div class="me ${myTurn ? 'turn' : ''} ${g.hand.length > 18 ? 'many' : ''}">
       <div class="info">
-        <div class="status">${avatar(g.names[me])}<span class="hint">${hint}</span>${askBubble(g, me)}</div>
+        <div class="status">${avatar(g.names[me])}${askBubble(g, me)}<span class="hint">${hint}</span></div>
         <div class="tools">
           ${g.askState === 'ok' ? tool('ask', 'ask', 'ask', 'Eşine okey sor', '', 'Eşine kaç okeyi olduğunu sor (her elde bir kez, ilk kartını atmadan). Cevabı herkes görür.')
             : g.askState === 'few' ? tool('ask off', 'askFew', 'ask', `Eşine sor (en az ${g.askMin} okey)`, '', `Eşine soru sorabilmek için elinde en az ${g.askMin} okey olmalı.`) : ''}
