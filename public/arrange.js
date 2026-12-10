@@ -2,9 +2,10 @@
 // Eli otomatik dizme: hazır perler, sonra pere yakın kartlar, sonra tekler.
 // Yalnızca ekrandaki dizilişi etkiler; kuralları sunucu (game.js) denetler.
 (function (root) {
-  const rank = (id) => (id % 13) + 1;
-  const suit = (id) => Math.floor(id / 13) % 4;
-  const isTwo = (id) => rank(id) === 2;
+  // 104+ = okey kağıdı: sayısı/takımı yok, her zaman okey
+  const rank = (id) => (id >= 104 ? 0 : (id % 13) + 1);
+  const suit = (id) => (id >= 104 ? -1 : Math.floor(id / 13) % 4);
+  const isTwo = (id) => id >= 104 || rank(id) === 2;
 
   // Eldeki kartlarla kurulabilecek perler: aynı sayı ya da aynı takımdan sıralı, en çok 1 okey
   function candidates(hand) {

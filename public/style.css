@@ -161,6 +161,9 @@ a.btn { text-decoration: none; text-align: center; }
 .card.wild { background: linear-gradient(160deg, #fff6cf 0%, #ffd45e 100%); border-color: #b9851b; }
 .card.wild::after { content: "OKEY"; position: absolute; left: 0; right: 0; bottom: calc(var(--cw) * .07); text-align: center; font-size: calc(var(--cw) * .2); font-weight: 900; letter-spacing: 1px; color: #7a4d00; }
 .card.wild .mid { display: none; }
+.card.joker { background: linear-gradient(160deg, #ffe9a8 0%, #f2a93b 100%); color: #8a3b00; }
+.card.joker .mid { display: block; left: 0; right: 0; bottom: auto; top: 30%; text-align: center; font-size: calc(var(--cw) * .5); }
+.card.mini.joker .mid { display: none; }
 .card.back { border: 2px solid #f4f1e8; background:
   radial-gradient(circle at 50% 50%, var(--gold) 0 11%, transparent 12%),
   repeating-linear-gradient(45deg, transparent 0 5px, rgba(255,255,255,.14) 5px 6px),

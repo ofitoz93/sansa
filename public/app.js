@@ -1,8 +1,9 @@
 'use strict';
 const SY = ['♠', '♥', '♦', '♣'];
 const RL = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
-const rk = (id) => (id % 13) + 1;
-const su = (id) => Math.floor(id / 13) % 4;
+const isJk = (id) => id >= 104; // 4 ayrı okey kağıdı
+const rk = (id) => (isJk(id) ? 0 : (id % 13) + 1);
+const su = (id) => (isJk(id) ? -1 : Math.floor(id / 13) % 4);
 const lab = (r) => RL[r] || r;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const $root = document.getElementById('root');
@@ -110,6 +111,7 @@ const back = (cls = '') => `<div class="card back ${cls}"></div>`;
 function sortedHand(h) {
   const key = (id) => {
     const r = rk(id);
+    if (r === 0) return -2;
     if (r === 2) return -1;
     return sortMode === 'suit' ? su(id) * 20 + (r === 1 ? 1 : r) : (r === 1 ? 1 : r) * 10 + su(id);
   };
@@ -212,7 +214,7 @@ function renderHome() {
   if (inv && inv.code === home.code) return renderInvite();
   $root.innerHTML = `<div class="screen"><div class="panel">
     <div class="logo"><div class="logocards">${card(0)}${card(25)}${card(1)}</div><h1>SANSA</h1><span class="version">Mursel Version</span></div>
-    <p class="sub">2 deste, tüm 2'ler okey. Arkadaşlarınla ya da botlarla oyna.</p>
+    <p class="sub">2 deste + 4 okey kağıdı, tüm 2'ler de okey. Arkadaşlarınla ya da botlarla oyna.</p>
     <label>Adın</label><input id="h-name" maxlength="14" placeholder="Takma adın" value="${esc(home.name)}">
     <div class="sect"><h3>🆕 Yeni oyun</h3>
     ${setupHTML('home', home)}
@@ -399,7 +401,7 @@ function overlay(g) {
     if (g.cutter === me) {
       const N = 26;
       return `<div class="overlay"><div class="panel cutbox" style="width:min(820px,100%)"><h1>Desteyi kes ✂️</h1>
-        <p class="sub">Desteyi istediğin yerden kes: bir karta dokun. Kestiğin kart <b>yer kağıdı</b> olur ve herkese açılır. Okey (2) çıkarsa sen alırsın, altındaki kart yer kağıdı olur.</p>
+        <p class="sub">Desteyi istediğin yerden kes: bir karta dokun. Kestiğin kart <b>yer kağıdı</b> olur ve herkese açılır. Okey (okey kağıdı ya da 2) çıkarsa sen alırsın, altındaki kart yer kağıdı olur.</p>
         <div class="cutfan">${Array.from({ length: N }, (_, k) => `<div class="card back" data-a="cutAt" data-f="${(k / (N - 1)).toFixed(3)}"></div>`).join('')}</div></div></div>`;
     }
     return `<div class="overlay"><div class="panel"><h1>Deste kesiliyor…</h1><p class="sub">${esc(g.names[g.cutter])} desteyi kesiyor.</p></div></div>`;

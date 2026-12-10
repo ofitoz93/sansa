@@ -1,13 +1,17 @@
 'use strict';
 // Okey'li Buraco benzeri kart oyunu — oyun motoru (sunucu tarafı, tek doğru kaynak).
 // Kart kimliği: id = deste*52 + takım*13 + (sayı-1); 0..103. Sayı 1=A, 11=J, 12=Q, 13=K.
-// Tüm 2'ler OKEY (joker yerine geçer).
+// 104..107: 4 ayrı OKEY kağıdı (sayısı/takımı yok). Tüm 2'ler de OKEY (joker yerine geçer).
 
-const rank = (id) => (id % 13) + 1;
-const suit = (id) => Math.floor(id / 13) % 4; // 0♠ 1♥ 2♦ 3♣
-const isWild = (id) => rank(id) === 2;
+const JOKER0 = 104;
+const DECK_SIZE = 108;
+const isJoker = (id) => id >= JOKER0;
+const rank = (id) => (isJoker(id) ? 0 : (id % 13) + 1);
+const suit = (id) => (isJoker(id) ? -1 : Math.floor(id / 13) % 4); // 0♠ 1♥ 2♦ 3♣
+const isWild = (id) => isJoker(id) || rank(id) === 2;
 const pts = (id) => {
   const r = rank(id);
+  if (r === 0) return 30;
   if (r === 2) return 20;
   if (r === 1) return 15;
   if (r >= 8) return 10;
@@ -21,7 +25,7 @@ function shuffle(a) {
   }
   return a;
 }
-const newDeck = () => shuffle(Array.from({ length: 104 }, (_, i) => i));
+const newDeck = () => shuffle(Array.from({ length: DECK_SIZE }, (_, i) => i));
 
 // ---------------------------------------------------------------- per doğrulama
 // ids: kartlar. Geçerliyse {type:'set'|'run', rank, suit, cards:[{id,as,nat?}], wilds}, değilse null.
@@ -69,9 +73,13 @@ function analyze(ids) {
   const twos = ids.filter(isWild);
   const non2 = ids.filter((i) => !isWild(i));
 
-  // 2'lerden oluşan per (hepsi doğal 2)
+  // 2'lerden oluşan per (gerçek 2'ler doğal; en çok 1 okey kağıdı eklenebilir)
   if (!non2.length) {
-    return twos.length >= 3 ? { type: 'set', rank: 2, suit: null, cards: twos.map((id) => ({ id, as: 2, nat: true })), wilds: 0 } : null;
+    const real = twos.filter((i) => !isJoker(i));
+    const jk = twos.filter(isJoker);
+    if (real.length < 2 || jk.length > 1 || real.length + jk.length < 3) return null;
+    const cards = real.map((id) => ({ id, as: 2, nat: true })).concat(jk.map((id) => ({ id, as: 2 })));
+    return { type: 'set', rank: 2, suit: null, cards, wilds: jk.length };
   }
 
   // 1) Bir 2 kendi yerinde doğal kart olarak (aynı takım koşusu); kalan en çok 1 tanesi okey
@@ -553,4 +561,4 @@ function applyAction(game, seat, a) {
   }
 }
 
-module.exports = { Game, analyze, botAction, applyAction, rank, suit, isWild, pts, canastaBonus };
+module.exports = { Game, analyze, botAction, applyAction, rank, suit, isWild, isJoker, pts, canastaBonus, DECK_SIZE };
