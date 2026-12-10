@@ -10,6 +10,7 @@ const $root = document.getElementById('root');
 
 let ws, S = null /* son state */, sess = JSON.parse(localStorage.getItem('okey_sess') || 'null');
 let selected = new Set();
+let askOpen = false; // "eşine okey sor" paneli açık mı
 let sortMode = 'suit';
 let home = { name: localStorage.getItem('okey_name') || '', mode: 'team', n: 4, target: 3000, code: (new URLSearchParams(location.search).get('r') || '').toUpperCase() };
 let connected = false;
@@ -88,6 +89,7 @@ const IC = {
   gather: svg('<path d="M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3"/>'),
   spacing: svg('<path d="M4 5v14M20 5v14M8 12h8M10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>'),
   sort: svg('<path d="M7 5v14M4 16l3 3 3-3M13 7h8M13 12h6M13 17h4"/>'),
+  ask: svg('<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/><path d="M9.8 9.6a2.3 2.3 0 114 1.6c-.7.6-1.8 1-1.8 2.1M12 16.2v.1"/>'),
   menu: svg('<path d="M4 7h16M4 12h16M4 17h16"/>'),
   deck: svg('<rect x="7" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 002 2h9"/>'),
   take: svg('<path d="M12 4v10M8 10l4 4 4-4M4 17v3h16v-3"/>'),
@@ -101,6 +103,10 @@ const avatar = (name) => `<span class="av ${isBot(name) ? 'bot' : ''}">${isBot(n
 
 // ------------------------------------------------------------ kart çizimi
 function card(id, cls = '', as = null) {
+  if (isJk(id))
+    return `<div class="card wild joker ${cls}" data-id="${id}">
+    <div class="tl">★</div>
+    <div class="jk-art"><span class="jk-star">★</span><span class="jk-brand">SANSA</span><span class="jk-name">JOKER</span></div>${as ? `<span class="as">=${lab(as)}</span>` : ''}</div>`;
   const r = rk(id), s = su(id), wild = r === 2 && !/nat/.test(cls);
   const red = s === 1 || s === 2;
   return `<div class="card ${red ? 'red' : ''} ${wild ? 'wild' : ''} ${cls}" data-id="${id}">
@@ -286,9 +292,24 @@ function seatHTML(g, seat, pos) {
   const rel = (seat - g.me + g.n) % g.n;
   const partner = g.mode === 'team' && rel === 2;
   const pots = g.potTaken[seat] ? '<span class="tag">yer ✓</span>' : '';
+  const ask = askBubble(g, seat);
   return `<div class="seat s-${pos} ${turn ? 'turn' : ''} ${partner ? 'partner' : ''}"><div class="badge">
     ${avatar(g.names[seat])}<div class="who"><div class="nm">${esc(plain(g.names[seat]))}</div>
-    <div class="ct"><span class="mini-back"></span>${g.counts[seat]}${partner ? ' · eşin' : ''}${pots}</div></div></div></div>`;
+    <div class="ct"><span class="mini-back"></span>${g.counts[seat]}${partner ? ' · eşin' : ''}${pots}</div></div></div>${ask}</div>`;
+}
+
+// "Kaç okeyin var?" — soran ve cevap veren için herkese açık balon
+function askBubble(g, seat) {
+  if (g.mode !== 'team' || !g.asks) return '';
+  const mine = g.asks[seat], fromPartner = g.asks[(seat + 2) % 4];
+  let out = '';
+  // bu oyuncunun sorusu (isterse kendi okey sayısını da söyledi)
+  if (mine && mine.answer == null) out += `<div class="askb q">❓ "${mine.claim != null ? `Bende ${mine.claim} okey var. Sende kaç?` : 'Kaç okeyin var?'}"</div>`;
+  else if (mine && mine.claim != null) out += `<div class="askb ans">🃏 "${mine.claim} okeyim var"</div>`;
+  // eşinin sorusuna verdiği cevap
+  if (fromPartner && fromPartner.answer != null) out += `<div class="askb ans">🃏 "${fromPartner.answer} okeyim var"</div>`;
+  else if (fromPartner) out += '<div class="askb wait">düşünüyor…</div>';
+  return out;
 }
 
 function meldHTML(m, mine, hot) {
@@ -358,8 +379,10 @@ function renderGame() {
     </div>
     <div class="me ${myTurn ? 'turn' : ''} ${g.hand.length > 18 ? 'many' : ''}">
       <div class="info">
-        <div class="status">${avatar(g.names[me])}<span class="hint">${hint}</span></div>
+        <div class="status">${avatar(g.names[me])}<span class="hint">${hint}</span>${askBubble(g, me)}</div>
         <div class="tools">
+          ${g.askState === 'ok' ? tool('ask', 'ask', 'ask', 'Eşine okey sor', '', 'Eşine kaç okeyi olduğunu sor (her elde bir kez, ilk kartını atmadan). Cevabı herkes görür.')
+            : g.askState === 'few' ? tool('ask off', 'askFew', 'ask', `Eşine sor (en az ${g.askMin} okey)`, '', `Eşine soru sorabilmek için elinde en az ${g.askMin} okey olmalı.`) : ''}
           ${tool('auto', 'auto', 'auto', 'Diz', '', 'Perleri bulup eli otomatik dizer')}
         </div>
       </div>
@@ -405,6 +428,28 @@ function overlay(g) {
         <div class="cutfan">${Array.from({ length: N }, (_, k) => `<div class="card back" data-a="cutAt" data-f="${(k / (N - 1)).toFixed(3)}"></div>`).join('')}</div></div></div>`;
     }
     return `<div class="overlay"><div class="panel"><h1>Deste kesiliyor…</h1><p class="sub">${esc(g.names[g.cutter])} desteyi kesiyor.</p></div></div>`;
+  }
+  const real = g.hand.filter((id) => isJk(id) || rk(id) === 2).length;
+  if (g.askState !== 'ok') askOpen = false;
+  if (askOpen) {
+    const nums = Array.from({ length: g.maxOkey - g.askMin + 1 }, (_, k) => k + g.askMin).map((i) => `<button class="btn small ${i === real ? '' : 'ghost'}" data-a="askSend" data-n="${i}">${i}</button>`).join('');
+    return `<div class="overlay"><div class="panel askpanel"><h1 style="font-size:22px">❓ Eşine sor · ${esc(plain(g.names[(me + 2) % 4]))}</h1>
+      <p class="sub"><b>"Kaç okeyin var?"</b> — Soruyu ve cevabı masadaki herkes görecek.</p>
+      <button class="btn wide" data-a="askSend">🤫 Benimkini gizli tut, sadece sor</button>
+      <p class="help" style="margin:12px 0 6px">ya da kendi okey sayını söyleyerek sor:</p>
+      <div class="asknums">${nums}</div>
+      <p class="help">Elinde gerçekte <b>${real}</b> okey var. Farklı bir sayı seçip blöf yapabilirsin, ama eşin de bu sayıyı görecek.</p>
+      <button class="btn ghost wide" data-a="askCancel">Vazgeç</button>
+    </div></div>`;
+  }
+  const q = g.mode === 'team' && g.asks && g.asks[(me + 2) % 4];
+  if (q && q.answer == null && (g.phase === 'draw' || g.phase === 'act')) {
+    const nums = Array.from({ length: g.maxOkey + 1 }, (_, i) => `<button class="btn small ${i === real ? '' : 'ghost'}" data-a="answer" data-n="${i}">${i}</button>`).join('');
+    return `<div class="overlay"><div class="panel askpanel"><h1 style="font-size:22px">❓ ${esc(plain(g.names[(me + 2) % 4]))} soruyor</h1>
+      <p class="sub">${q.claim != null ? `<b>"Bende ${q.claim} okey var. Sende kaç tane var?"</b>` : '<b>"Kaç okeyin var?"</b>'} — Cevabını masadaki herkes görecek.</p>
+      <div class="asknums">${nums}</div>
+      <p class="help">Elinde gerçekte <b>${real}</b> okey var. İstersen blöf yapabilirsin, ama eşin de bu cevabı görecek.</p>
+    </div></div>`;
   }
   if (g.phase === 'roundEnd') {
     const title = g.result.reason === 'out' ? `${esc(plain(g.names[g.result.outSeat]))} eli bitirdi` : 'Deste bitti';
@@ -567,6 +612,11 @@ document.addEventListener('click', (e) => {
     case 'take': return send({ t: 'take' });
     case 'cutAt': return send({ t: 'cut', frac: +el.dataset.f });
     case 'next': return send({ t: 'next' });
+    case 'ask': askOpen = true; return renderGame();
+    case 'askCancel': askOpen = false; return renderGame();
+    case 'askSend': askOpen = false; return send({ t: 'ask', claim: el.dataset.n != null ? +el.dataset.n : null });
+    case 'askFew': return toast(`Eşine soru sorabilmek için elinde en az ${g.askMin} okey olmalı.`);
+    case 'answer': return send({ t: 'answer', n: +el.dataset.n });
     case 'lobby': return send({ t: 'lobby' });
     case 'meld': { const ids = [...selected]; selected.clear(); return send({ t: 'meld', ids }); }
     case 'discard': { const id = [...selected][0]; selected.clear(); freshIds.clear(); return send({ t: 'discard', id }); }

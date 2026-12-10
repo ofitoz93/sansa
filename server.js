@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
 const { WebSocketServer } = require('ws');
-const { Game, botAction, applyAction } = require('./game');
+const { Game, botAction, botAnswer, applyAction } = require('./game');
 
 const PORT = process.env.PORT || 3000;
 const PUB = path.join(__dirname, 'public');
@@ -127,11 +127,29 @@ class Room {
     this.schedule();
   }
 
+  // botun (ya da uzun süredir kopuk oyuncunun) yerine eşinin okey sorusunu cevapla
+  scheduleAnswer() {
+    const g = this.game;
+    if (this.askTimer || !g || g.mode !== 'team' || !g.asks) return;
+    const asker = g.asks.findIndex((q, i) => q && q.answer == null && this.isAuto(g.partnerOf(i)));
+    if (asker < 0) return;
+    const q = g.asks[asker];
+    this.askTimer = setTimeout(() => {
+      this.askTimer = null;
+      const who = g.partnerOf(asker);
+      if (this.game === g && g.asks[asker] === q && q.answer == null && this.isAuto(who)) {
+        g.answerAsk(who, botAnswer(g, who));
+        this.broadcast();
+      } else this.scheduleAnswer();
+    }, 1800);
+  }
+
   schedule() {
     clearTimeout(this.timer);
     this.timer = null;
     const g = this.game;
     if (!g) return;
+    this.scheduleAnswer();
     let who = null;
     let delay = 900;
     if (g.phase === 'cut') { who = g.cutter; delay = 1500; }
@@ -149,6 +167,8 @@ class Room {
     if (!g || !this.isAuto(who)) return this.schedule();
     const cur = g.phase === 'cut' ? g.cutter : g.turn;
     if (cur !== who) return this.schedule();
+    // bot ilk çekişinde bazen eşine kaç okeyi olduğunu sorar
+    if (g.phase === 'draw' && g.canAsk(who) && Math.random() < 0.5) g.ask(who, Math.random() < 0.5 ? g.okeyCount(who) : null);
     const a = botAction(g, who);
     let r = applyAction(g, who, a);
     if (!r.ok) {
@@ -379,6 +399,12 @@ function handle(ws, m) {
       }
       send(ws, { t: 'left' });
       room.checkRematch();
+      return room.broadcast();
+    }
+    case 'ask': case 'answer': {
+      if (!g) return;
+      const r = m.t === 'ask' ? g.ask(seat, m.claim == null ? null : m.claim) : g.answerAsk(seat, m.n);
+      if (!r.ok) return err(r.err);
       return room.broadcast();
     }
     case 'cut': case 'draw': case 'take': case 'meld': case 'discard': {

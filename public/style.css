@@ -161,9 +161,22 @@ a.btn { text-decoration: none; text-align: center; }
 .card.wild { background: linear-gradient(160deg, #fff6cf 0%, #ffd45e 100%); border-color: #b9851b; }
 .card.wild::after { content: "OKEY"; position: absolute; left: 0; right: 0; bottom: calc(var(--cw) * .07); text-align: center; font-size: calc(var(--cw) * .2); font-weight: 900; letter-spacing: 1px; color: #7a4d00; }
 .card.wild .mid { display: none; }
-.card.joker { background: linear-gradient(160deg, #ffe9a8 0%, #f2a93b 100%); color: #8a3b00; }
-.card.joker .mid { display: block; left: 0; right: 0; bottom: auto; top: 30%; text-align: center; font-size: calc(var(--cw) * .5); }
-.card.mini.joker .mid { display: none; }
+/* SANSA JOKER: 4 ayrı okey kağıdı */
+.card.joker { color: #ffd45e; border: 1px solid #f2c14e; overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, rgba(255,212,94,.35) 0 18%, transparent 46%),
+    repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,.07) 0 10deg, transparent 10deg 20deg),
+    linear-gradient(160deg, #6a2bd8 0%, #3a1590 55%, #1e0b52 100%);
+  box-shadow: inset 0 0 0 calc(var(--cw) * .045) #1e0b52, inset 0 0 0 calc(var(--cw) * .07) rgba(242,193,78,.85), -1px 2px 5px rgba(0,0,0,.35); }
+.card.joker::after { display: none; }
+.card.joker .tl { color: #ffd45e; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.card.joker .tl { font-size: calc(var(--cw) * .3); }
+.card.joker .jk-art { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: calc(var(--cw) * .1); line-height: 1; pointer-events: none; }
+.card.joker .jk-brand { margin-top: calc(var(--cw) * .05); font-size: calc(var(--cw) * .15); font-weight: 900; letter-spacing: calc(var(--cw) * .03); color: #fff3c4; }
+.card.joker .jk-star { font-size: calc(var(--cw) * .66); color: #ffd45e; text-shadow: 0 0 calc(var(--cw) * .12) rgba(255,212,94,.9), 0 2px 3px rgba(0,0,0,.5); }
+.card.joker .jk-name { font-size: calc(var(--cw) * .2); font-weight: 900; letter-spacing: calc(var(--cw) * .03); color: #ffd45e; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.card.mini.joker .jk-art { display: none; }
+.card.mini.joker { box-shadow: inset 0 0 0 1.5px rgba(242,193,78,.85), -1px 2px 5px rgba(0,0,0,.35); }
+.card.joker .as { color: #ffd45e; font-weight: 800; }
 .card.back { border: 2px solid #f4f1e8; background:
   radial-gradient(circle at 50% 50%, var(--gold) 0 11%, transparent 12%),
   repeating-linear-gradient(45deg, transparent 0 5px, rgba(255,255,255,.14) 5px 6px),
@@ -397,3 +410,16 @@ table.res .pos { color: #86efac; } table.res .neg { color: #fda4a4; }
   .meld .card { margin-left: calc(var(--mw) * -.56); }
   .meld .card:first-child { margin-left: 0; }
 }
+
+/* Eşine "kaç okeyin var?" sorusu */
+.tool.ask { background: linear-gradient(180deg, #8b5cf6, #6a2bd8); color: #fff; }
+.tools .tool.ask span { display: inline; }
+.askb { display: inline-block; margin-top: 5px; padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #fff3c4; color: #3a1590; box-shadow: 0 3px 8px rgba(0,0,0,.35); animation: pop .22s ease-out; }
+.askb.q { background: #ede4ff; }
+.askb.wait { background: rgba(255,255,255,.14); color: var(--muted); font-weight: 600; }
+.askb.ans { background: linear-gradient(180deg, #ffe9a8, #f2c14e); color: #3a1590; }
+.status .askb { margin: 0 0 0 8px; }
+.askpanel .asknums { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; margin: 6px 0 12px; }
+.askpanel .asknums .btn { margin: 0; padding: 12px 0; font-size: 18px; font-weight: 800; }
+.tool.ask.off { background: var(--soft); color: var(--muted); }
+.askb + .askb { margin-left: 6px; }

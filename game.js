@@ -5,6 +5,8 @@
 
 const JOKER0 = 104;
 const DECK_SIZE = 108;
+const MAX_OKEY = 12; // 8 tane 2 + 4 okey kağıdı
+const ASK_MIN = 3; // eşine soru sorabilmek için elde gereken en az okey
 const isJoker = (id) => id >= JOKER0;
 const rank = (id) => (isJoker(id) ? 0 : (id % 13) + 1);
 const suit = (id) => (isJoker(id) ? -1 : Math.floor(id / 13) % 4); // 0♠ 1♥ 2♦ 3♣
@@ -157,6 +159,8 @@ class Game {
     this.groundSuit = null;
     this.cutInfo = null;
     this.result = null;
+    this.discarded = Array(this.n).fill(false); // bu elde kart attı mı (okey sorma hakkı ilk atışa kadar)
+    this.asks = Array(this.n).fill(null); // asks[soran] = { claim: null | sayı, answer: null | sayı } — herkese açık
     this.phase = 'cut';
     this.say(`${this.round}. el — ${this.names[this.cutter]} desteyi kesecek.`);
   }
@@ -190,6 +194,33 @@ class Game {
         ? `${this.names[seat]} kesti: ${taken.length} okey çıktı, aldı! Yer kağıdı ${SY[this.groundSuit]}.`
         : `${this.names[seat]} kesti. Yer kağıdı ${SY[this.groundSuit]}.`
     );
+    return { ok: true };
+  }
+
+  // -- eşine "kaç okeyin var?" sorusu (eşli oyun, her elde bir kez, soran ilk kartını atmadan)
+  // Cevap herkese açıktır ve doğru olmak zorunda değildir: eş blöf yapabilir.
+  partnerOf(seat) { return (seat + 2) % 4; }
+  // Soran, kendi okey sayısını isterse söyler (claim, en az ASK_MIN; blöf serbest), isterse gizli tutar.
+  okeyCount(seat) { return (this.hands[seat] || []).filter(isWild).length; }
+  askOpen(seat) {
+    return this.mode === 'team' && (this.phase === 'draw' || this.phase === 'act') && !this.discarded[seat] && !this.asks[seat];
+  }
+  canAsk(seat) { return this.askOpen(seat) && this.okeyCount(seat) >= ASK_MIN; }
+  ask(seat, claim = null) {
+    if (!this.askOpen(seat)) return this.err('Eşine artık okey soramazsın (her elde bir kez, ilk kartını atmadan).');
+    if (this.okeyCount(seat) < ASK_MIN) return this.err(`Soru sorabilmek için elinde en az ${ASK_MIN} okey olmalı.`);
+    if (claim != null && (!Number.isInteger(claim) || claim < ASK_MIN || claim > MAX_OKEY)) return this.err('Geçersiz sayı.');
+    this.asks[seat] = { claim: claim == null ? null : claim, answer: null };
+    const p = this.names[this.partnerOf(seat)];
+    this.say(claim == null ? `${this.names[seat]}: "${p}, kaç okeyin var?"` : `${this.names[seat]}: "Bende ${claim} okey var. ${p}, sende kaç tane var?"`);
+    return { ok: true };
+  }
+  answerAsk(seat, n) {
+    const q = this.mode === 'team' && this.asks ? this.asks[this.partnerOf(seat)] : null;
+    if (!q || q.answer != null) return this.err('Sana sorulmuş bir soru yok.');
+    if (!Number.isInteger(n) || n < 0 || n > MAX_OKEY) return this.err('Geçersiz sayı.');
+    q.answer = n;
+    this.say(`${this.names[seat]}: "${n} okeyim var."`);
     return { ok: true };
   }
 
@@ -322,6 +353,7 @@ class Game {
       return this.err("Bitirmek için önce en az bir 7'li per açmalısın.");
     this.hands[seat] = this.hands[seat].filter((i) => i !== id);
     this.discardPile.push(id);
+    this.discarded[seat] = true;
     if (this.hands[seat].length === 0) {
       if (this.canTakePot(seat)) this.takePot(seat);
       else {
@@ -396,6 +428,8 @@ class Game {
       cutInfo: this.cutInfo || null,
       mustUse: seat === this.turn ? this.mustUse : null,
       locked: this.potUsed === 0, // ilk ölü alınmadı: per ancak eli bitirerek açılır
+      asks: this.asks || [], canAsk: this.canAsk(seat), maxOkey: MAX_OKEY, askMin: ASK_MIN,
+      askState: this.askOpen(seat) ? (this.okeyCount(seat) >= ASK_MIN ? 'ok' : 'few') : null,
       result: this.result, winner: this.winner,
       log: this.log.slice(-6),
     };
@@ -550,6 +584,14 @@ function botAction(game, seat) {
   return { t: 'discard', id: chooseDiscard(game, seat) };
 }
 
+// Bot, eşinin "kaç okeyin var?" sorusuna çoğunlukla doğru söyler, bazen blöf yapar.
+function botAnswer(game, seat) {
+  const real = game.hands[seat].filter(isWild).length;
+  if (Math.random() < 0.7) return real;
+  const d = [-2, -1, 1, 2][Math.floor(Math.random() * 4)];
+  return Math.max(0, Math.min(MAX_OKEY, real + d));
+}
+
 function applyAction(game, seat, a) {
   switch (a.t) {
     case 'cut': return game.cut(seat, a.frac);
@@ -561,4 +603,4 @@ function applyAction(game, seat, a) {
   }
 }
 
-module.exports = { Game, analyze, botAction, applyAction, rank, suit, isWild, isJoker, pts, canastaBonus, DECK_SIZE };
+module.exports = { Game, analyze, botAction, botAnswer, applyAction, rank, suit, isWild, isJoker, pts, canastaBonus, DECK_SIZE };
