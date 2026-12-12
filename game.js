@@ -157,6 +157,7 @@ class Game {
     this.potUsed = 0;
     this.potTaken = Array(this.n).fill(false);
     this.mustUse = null;
+    this.noDraw = 0; // desteden çekilmeden üst üste yerden alma sayısı
     this.ground = null;
     this.groundSuit = null;
     this.cutInfo = null;
@@ -272,16 +273,20 @@ class Game {
     return { ok: true };
   }
 
+  // yığın elden ele dönüp el kilitlenmesin: bir süre sonra desteden çekmek şart
+  mustDraw() { return this.stock.length > 0 && this.noDraw >= 3 * this.n; }
+
   takePile(seat) {
     if (this.phase !== 'draw' || this.turn !== seat) return this.err('Sıra sende değil.');
     const top = this.discardPile[this.discardPile.length - 1];
     if (top === undefined) return this.err('Yerde kart yok.');
+    if (this.mustDraw()) return this.err('Uzun süredir desteden kart çekilmedi, bu sefer desteden çekmelisin.');
     if (this.strictPile) {
       if (isWild(top)) return this.err('Üstte okey varsa yığın alınamaz.');
       if (!this.useOptions(top, this.hands[seat].concat(this.discardPile), this.sideOf(seat), seat))
         return this.err('Üstteki kartı hemen bir perde kullanamıyorsun.');
     }
-    const free = this.potUsed === 0 || !this.strictPile; // ilk ölü alınmadan per açılamaz: kullanma zorunluluğu yok
+    const free = this.locked() || !this.strictPile; // ilk ölü alınmadan per açılamaz: kullanma zorunluluğu yok
     const n = this.discardPile.length;
     this.hands[seat].push(...this.discardPile);
     this.discardPile = [];
@@ -293,10 +298,13 @@ class Game {
     return { ok: true };
   }
 
+  // alınacak yer destesi kalmadıysa (hepsi desteye döndüyse) kilit kalkar
+  locked() { return this.potUsed === 0 && this.pots.length > 0; }
+
   // İlk ölü deste alınana kadar açılan perler geçicidir: el tamamen bitmezse geri alınır.
-  snapshot(seat) { this.snap = this.potUsed === 0 ? this.hands[seat].slice() : null; }
+  snapshot(seat) { this.snap = this.locked() ? this.hands[seat].slice() : null; }
   rollback(seat) {
-    if (this.potUsed !== 0 || !this.snap || !this.melds.length) return false;
+    if (!this.locked() || !this.snap || !this.melds.length) return false;
     this.hands[seat] = this.snap.slice();
     this.melds = [];
     this.meldSeq = 0;
@@ -366,7 +374,13 @@ class Game {
     this.mustUse = null;
     this.turn = (this.turn + 1) % this.n;
     this.phase = 'draw';
-    if (!this.stock.length || this.noDraw >= 3 * this.n) this.endRound('stock', null);
+    if (!this.stock.length) {
+      // alınmamış yer destesi varsa yeni deste olur; yoksa kartlar gerçekten bitmiştir
+      if (this.canTakePot()) {
+        this.stock = this.pots.pop();
+        this.say('Deste bitti: alınmayan yer destesi yeni deste oldu.');
+      } else this.endRound('stock', null);
+    }
     return { ok: true };
   }
 
@@ -424,12 +438,12 @@ class Game {
       })),
       discard: { count: this.discardPile.length, top: this.discardPile.slice(-4) },
       stock: this.stock.length,
-      pots: [0, 1].map((i) => ({ owner: this.potOwner[i], size: this.potOwner[i] == null ? 11 : 0 })),
+      pots: [0, 1].map((i) => ({ owner: this.potOwner[i], size: this.pots[i] ? this.pots[i].length : 0 })),
       potTaken: this.potTaken,
       ground: this.ground, groundSuit: this.groundSuit,
       cutInfo: this.cutInfo || null,
       mustUse: seat === this.turn ? this.mustUse : null,
-      locked: this.potUsed === 0, // ilk ölü alınmadı: per ancak eli bitirerek açılır
+      locked: this.locked(), // ilk ölü alınmadı: per ancak eli bitirerek açılır
       asks: this.asks || [], canAsk: this.canAsk(seat), maxOkey: MAX_OKEY, askMin: ASK_MIN,
       askState: this.askOpen(seat) ? (this.okeyCount(seat) >= ASK_MIN ? 'ok' : 'few') : null,
       result: this.result, winner: this.winner,
@@ -574,6 +588,7 @@ function botAction(game, seat) {
   if (game.phase === 'cut') return { t: 'cut', frac: Math.random() };
   if (game.phase === 'draw') {
     const top = game.discardPile[game.discardPile.length - 1];
+    if (game.mustDraw()) return { t: 'draw' };
     // takımın okey peri açıksa yerdeki okey kaçırılmaz
     if (top !== undefined && isWild(top) && !game.strictPile && sansaPlan(game, seat).meld) return { t: 'take' };
     if (top !== undefined && !isWild(top) && game.discardPile.length >= 1) {
@@ -583,7 +598,7 @@ function botAction(game, seat) {
     }
     return game.stock.length ? { t: 'draw' } : { t: 'take' };
   }
-  if (game.potUsed === 0) return planOut(game, seat) || { t: 'discard', id: chooseDiscard(game, seat) };
+  if (game.locked()) return planOut(game, seat) || { t: 'discard', id: chooseDiscard(game, seat) };
   const hand = game.hands[seat];
   const free = game.canTakePot(seat) || !game.needCanasta || game.sideHasCanasta(side);
   const minKeep = free ? 1 : 2;

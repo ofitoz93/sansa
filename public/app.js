@@ -370,7 +370,7 @@ function renderGame() {
           <div class="pile click deck ${drawing ? 'glow' : ''}" data-a="draw"><div class="stack">${g.stock ? back() : '<div class="card slot"></div>'}<span class="count">${g.stock}</span></div><div class="lbl">Deste</div></div>
           <div class="pile click ${drawing ? 'glow' : ''}" data-a="take"><div class="stack disc">${top.length ? top.map((id) => card(id)).join('') : '<div class="card slot"></div>'}</div><div class="lbl">Yer · ${g.discard.count}</div></div>
           ${g.ground != null ? `<div class="pile ground"><div class="stack">${card(g.ground)}</div><div class="lbl">Yer kağıdı ${SY[g.groundSuit]}</div></div>` : ''}
-          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null ? 'gone' : ''}">${p.owner != null ? esc(plain(g.names[p.owner])) : 'Yer ' + (i + 1)}</div>`).join('')}</div><div class="lbl">Yer kağıtları</div></div>
+          <div class="pile"><div class="pots">${g.pots.map((p, i) => `<div class="pot ${p.owner != null || !p.size ? 'gone' : ''}">${p.owner != null ? esc(plain(g.names[p.owner])) : p.size ? 'Yer ' + (i + 1) : 'Desteye'}</div>`).join('')}</div><div class="lbl">Yer kağıtları</div></div>
         </div>
         <div class="log">${lastLog ? `<div>${esc(lastLog.msg)}</div>` : ''}</div>
         <div class="meldarea ${g.melds.length > 12 ? 'dense' : ''}">${meldZones}</div>

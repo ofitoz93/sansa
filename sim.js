@@ -34,6 +34,17 @@ t('okey sansası 1500', canastaBonus(analyze(okeys),0)===1500);
   g.hands[2]=[106,id(1,2),id(0,9),id(1,9),id(3,4),id(2,12)];
   t('bot okeyleri saklar', botAction(g,2).t==='discard');
 }
+{ // deste biterse alınmayan yer destesi devreye girer
+  const g=new Game(); g.startRound(); g.cut(g.cutter,0.5);
+  const s=g.turn; g.stock=[g.stock[0]]; g.draw(s); g.discard(s,g.hands[s][0]);
+  t('yer destesi yeni deste olur', g.phase==='draw' && g.stock.length===11 && g.pots.length===1);
+}
+{ // üst üste yerden almak eli bitirmez, desteden çekmek şart olur
+  const g=new Game(); g.startRound(); g.cut(g.cutter,0.5);
+  g.noDraw=12; const s=g.turn;
+  t('yerden alma engellenir', !g.takePile(s).ok && botAction(g,s).t==='draw');
+  g.phase='cut'; g.startRound(); t('sayaç sıfırlanır', g.noDraw===0);
+}
 let stats={rounds:0,games:0,out:0,stock:0,steps:0,rej:0};
 for(let g=0; g<300; g++){
   const mode = g%3===0?'solo':'team'; const n=mode==='solo'?2+(g%3):4;
