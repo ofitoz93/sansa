@@ -32,6 +32,7 @@ const newDeck = () => shuffle(Array.from({ length: DECK_SIZE }, (_, i) => i));
 // ---------------------------------------------------------------- per doğrulama
 // ids: kartlar. Geçerliyse {type:'set'|'run', rank, suit, cards:[{id,as,nat?}], wilds}, değilse null.
 // Kurallar: en az 3 kart, en az 2 gerçek kart, bir perde en çok 1 OKEY (joker olarak kullanılan 2).
+// Okey sansası: yalnızca okeylerden (2'ler ve okey kağıtları) oluşan per; bunda joker sınırı yoktur.
 // İstisna: 2, kendi yerinde (aynı takımın koşusunda 2'nin olması gereken yerde) DOĞAL kart sayılır;
 // bu durumda perde ayrıca bir okey daha girebilir. Doğal 2 okey sayılmaz (7'li perde "düz" kalır).
 function solveRun(nat, wild) {
@@ -75,11 +76,10 @@ function analyze(ids) {
   const twos = ids.filter(isWild);
   const non2 = ids.filter((i) => !isWild(i));
 
-  // 2'lerden oluşan per (gerçek 2'ler doğal; en çok 1 okey kağıdı eklenebilir)
+  // okey peri: 2'ler ve okey kağıtları istenen sayıda bir arada durabilir
   if (!non2.length) {
     const real = twos.filter((i) => !isJoker(i));
     const jk = twos.filter(isJoker);
-    if (real.length < 2 || jk.length > 1 || real.length + jk.length < 3) return null;
     const cards = real.map((id) => ({ id, as: 2, nat: true })).concat(jk.map((id) => ({ id, as: 2 })));
     return { type: 'set', rank: 2, suit: null, cards, wilds: jk.length };
   }
@@ -106,9 +106,11 @@ function analyze(ids) {
 
 // 7+ kartlık per = "7'li per". yerSuit: yer kağıdının takımı.
 // Düz (okeysiz) 7'li: yer takımı 400, diğer takım 200, aynı sayı peri (erkek peri) 200.
-// Okeyli ise yarısı.
+// Okeyli ise yarısı. Okey sansası (7+ okeylik per) 1500.
+const isOkeyMeld = (m) => m.type === 'set' && m.rank === 2;
 function canastaBonus(m, groundSuit) {
   if (m.cards.length < 7) return 0;
+  if (isOkeyMeld(m)) return 1500;
   const clean = m.wilds === 0;
   if (m.type === 'run' && m.suit === groundSuit) return clean ? 400 : 200;
   return clean ? 200 : 100;
@@ -485,6 +487,25 @@ function findNewMeld(hand, minKeep) {
   return null;
 }
 
+// Okey sansası 1500 puan: bot takımın okey perini besler, şans varsa okeylerini başka perde harcamaz.
+// meld: takımın açık okey peri, open: perini bot açmalı, hold: okeyleri sakla
+function sansaPlan(game, seat) {
+  const meld = game.melds.find((m) => m.side === game.sideOf(seat) && isOkeyMeld(m));
+  const own = game.okeyCount(seat);
+  let partner = 0; // eşin masada söylediği okey sayısı
+  if (game.mode === 'team') {
+    const asked = game.asks[game.partnerOf(seat)];
+    const mine = game.asks[seat];
+    if (asked) partner = asked.claim ?? ASK_MIN; // soru sorabilmek için en az ASK_MIN okey gerekir
+    if (mine && mine.answer != null) partner = Math.max(partner, mine.answer);
+  }
+  return {
+    meld,
+    open: !meld && own >= 3 && own + partner >= 7,
+    hold: !!meld || (own > 0 && own + partner >= 5),
+  };
+}
+
 // İlk ölü alınmadan: eli tek turda bitirecek bir plan var mı? Varsa ilk hamleyi döndürür.
 function planOut(game, seat) {
   const h = game.hands[seat].slice();
@@ -553,6 +574,8 @@ function botAction(game, seat) {
   if (game.phase === 'cut') return { t: 'cut', frac: Math.random() };
   if (game.phase === 'draw') {
     const top = game.discardPile[game.discardPile.length - 1];
+    // takımın okey peri açıksa yerdeki okey kaçırılmaz
+    if (top !== undefined && isWild(top) && !game.strictPile && sansaPlan(game, seat).meld) return { t: 'take' };
     if (top !== undefined && !isWild(top) && game.discardPile.length >= 1) {
       const opt = game.useOptions(top, game.hands[seat].concat(game.discardPile), side, seat);
       const n = game.discardPile.length;
@@ -568,17 +591,27 @@ function botAction(game, seat) {
     const opt = game.useOptions(game.mustUse, hand, side, seat);
     if (opt) return opt;
   }
+  const sansa = sansaPlan(game, seat);
+  if (sansa.meld || sansa.open) {
+    const base = sansa.meld ? sansa.meld.cards.length : 0;
+    const wilds = hand.filter(isWild);
+    const keep = free || base + wilds.length >= 7 ? 1 : 2;
+    const ids = wilds.slice(0, Math.max(0, hand.length - keep));
+    if (ids.length >= (sansa.meld ? 1 : 3))
+      return sansa.meld ? { t: 'meld', ids, meldId: sansa.meld.id } : { t: 'meld', ids };
+  }
   if (hand.length > minKeep) {
     for (const m of game.melds) {
       if (m.side !== side) continue;
       for (const id of hand) {
-        if (isWild(id) && !(m.wilds === 0 && m.cards.length === 6)) continue;
+        if (isWild(id) && (sansa.hold || !(m.wilds === 0 && m.cards.length === 6))) continue;
         const a = analyze(m.cards.map((c) => c.id).concat(id));
         if (a && a.type === m.type && a.rank === m.rank && a.suit === m.suit && hand.length - 1 >= minKeep)
           return { t: 'meld', ids: [id], meldId: m.id };
       }
     }
-    const ids = findNewMeld(hand, minKeep);
+    const spend = sansa.hold ? hand.filter((id) => !isWild(id)) : hand;
+    const ids = findNewMeld(spend, Math.max(0, minKeep - (hand.length - spend.length)));
     if (ids) return { t: 'meld', ids };
   }
   return { t: 'discard', id: chooseDiscard(game, seat) };

@@ -1,4 +1,4 @@
-const { Game, botAction, applyAction, analyze, DECK_SIZE } = require('./game');
+const { Game, botAction, applyAction, analyze, canastaBonus, DECK_SIZE } = require('./game');
 // birim testler
 const id=(s,r,d=0)=>d*52+s*13+(r-1);
 const t=(n,c)=>{ if(!c) {console.log('FAIL',n); process.exitCode=1;} };
@@ -16,6 +16,24 @@ t('2\'ler + okey kağıdı', analyze([id(0,2),id(1,2),107]).wilds===1);
 t('set', analyze([id(0,7),id(1,7),id(2,7,1)]).type==='set');
 t('karışık takım run yok', !analyze([id(0,3),id(1,4),id(0,5)]));
 t('aynı sayı run yok', !analyze([id(0,3),id(0,3,1),id(0,4)]));
+// okey sansası
+t('2 okey kağıdı + 2 aynı perde', analyze([104,105,id(0,2)]).wilds===2);
+t('yalnız okey kağıtları', analyze([104,105,106]).rank===2);
+const okeys=[104,105,106,107,id(0,2),id(1,2),id(2,2)];
+t('okey sansası 1500', canastaBonus(analyze(okeys),0)===1500);
+{ // eş 3 okeylik per açtı, bot elindeki 2 okeyi ona işler
+  const g=new Game(); g.startRound(); g.potUsed=1; g.phase='act'; g.turn=2;
+  g.melds=[{id:1,side:0,owner:0,...analyze([104,105,id(0,2)])}]; g.meldSeq=1;
+  g.hands[2]=[106,id(1,2),id(0,5),id(0,6),id(0,7),id(3,9)];
+  const a=botAction(g,2);
+  t('bot okeylerini eşinin perine işler', a.meldId===1 && a.ids.slice().sort().join()===[106,id(1,2)].sort().join());
+}
+{ // eş sordu (3 okey), botta 2 okey: başka perde harcamaz
+  const g=new Game(); g.startRound(); g.potUsed=1; g.phase='act'; g.turn=2; g.melds=[];
+  g.asks[0]={claim:3,answer:null};
+  g.hands[2]=[106,id(1,2),id(0,9),id(1,9),id(3,4),id(2,12)];
+  t('bot okeyleri saklar', botAction(g,2).t==='discard');
+}
 let stats={rounds:0,games:0,out:0,stock:0,steps:0,rej:0};
 for(let g=0; g<300; g++){
   const mode = g%3===0?'solo':'team'; const n=mode==='solo'?2+(g%3):4;
